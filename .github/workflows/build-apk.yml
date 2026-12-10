@@ -1,0 +1,58 @@
+name: Build DwgCep APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Kodu Indir
+        uses: actions/checkout@v4
+
+      - name: ZIP Paketini Ac
+        run: |
+          mkdir -p work
+          ZIP_FILE=$(ls *.zip | head -n 1)
+          unzip -o "$ZIP_FILE" -d work
+
+      - name: Java 17 Kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle 8.9 Kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: LibreDWG ve JNI Derle
+        working-directory: work
+        run: |
+          chmod +x scripts/build_libredwg_arm64.sh
+          ./scripts/build_libredwg_arm64.sh
+
+      - name: Imzalama Anahtari Olustur
+        run: |
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/dwgcep.jks" -keyalg RSA -keysize 2048 -validity 10000 -alias dwgcep -storepass dwgcep123 -keypass dwgcep123 -dname "CN=DwgCep, OU=CAD, O=DwgCep, L=TR, S=TR, C=TR"
+
+      - name: Release APK Derle
+        working-directory: work
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/dwgcep.jks
+          KEYSTORE_PASSWORD: dwgcep123
+          KEY_ALIAS: dwgcep
+          KEY_PASSWORD: dwgcep123
+        run: |
+          gradle assembleRelease --no-daemon
+
+      - name: APK Yayinla
+        uses: actions/upload-artifact@v4
+        with:
+          name: DwgCep-GalaxyS20-arm64-APK
+          path: work/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
