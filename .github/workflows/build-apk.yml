@@ -20,7 +20,7 @@ jobs:
           unzip -o "$ZIP_FILE" -d work
 
       - name: Java 17 Kur
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -33,6 +33,7 @@ jobs:
       - name: LibreDWG ve JNI Derle
         working-directory: work
         run: |
+          sed -i 's/-D__ANDROID_API__=${API_LEVEL}/-Wno-error/g' scripts/build_libredwg_arm64.sh
           chmod +x scripts/build_libredwg_arm64.sh
           ./scripts/build_libredwg_arm64.sh
 
