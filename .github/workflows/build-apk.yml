@@ -50,6 +50,13 @@ jobs:
           KEY_PASSWORD: dwgcep123
         run: |
           sed -i "s/DXF'e/DXF formatına/g" app/src/main/res/values/strings.xml
+          python3 -c '
+          p = "app/src/main/java/com/dwgcep/app/DxfParser.kt"
+          s = open(p).read()
+          s = s.replace(chr(92) + "P", chr(92)*2 + "P")
+          s = s.replace("Regex(\"" + chr(92)*2 + "[A-Za-z][^;]*;\")", "Regex(\"" + chr(92)*4 + "[A-Za-z][^;]*;\")")
+          open(p, "w").write(s)
+          '
           gradle assembleRelease --no-daemon
 
       - name: APK Yayinla
