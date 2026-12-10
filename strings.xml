@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DwgCep</string>
+    <string name="btn_open">Aç</string>
+    <string name="btn_batch">Toplu DXF</string>
+    <string name="btn_export">DXF Kaydet</string>
+    <string name="btn_share">Paylaş</string>
+    <string name="btn_layers">Katmanlar</string>
+    <string name="btn_measure">Ölçüm</string>
+    <string name="btn_fit">Sığdır</string>
+    <string name="btn_rotate_l">90° Sol</string>
+    <string name="btn_rotate_r">90° Sağ</string>
+    <string name="btn_theme">Zemin</string>
+    <string name="empty_hint">Başlamak için bir DWG veya DXF dosyası açın.
+
+• 1 parmak: Kaydır
+• 2 parmak: Yakınlaştır / Döndür
+• DWG dosyaları çevrimdışı DXF'e çevrilir</string>
+</resources>
