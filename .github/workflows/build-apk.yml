@@ -49,6 +49,7 @@ jobs:
           KEY_ALIAS: dwgcep
           KEY_PASSWORD: dwgcep123
         run: |
+          sed -i "s/DXF'e/DXF formatına/g" app/src/main/res/values/strings.xml
           gradle assembleRelease --no-daemon
 
       - name: APK Yayinla
