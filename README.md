@@ -18,3 +18,4 @@
 4. **Build DwgCep APK (Galaxy S20 arm64)** iş akışı otomatik başlar (başlamazsa sağdan **Run workflow** butonuna basın).
 5. Yaklaşık **4–6 dakika** sonra derleme yeşil tik ile tamamlandığında, iş akışı sayfasının en altındaki **Artifacts** bölümünden `DwgCep-GalaxyS20-arm64-APK` dosyasını indirin.
 6. İndirilen ZIP içindeki `app-release.apk` dosyasını Samsung Galaxy S20'nize aktarıp dokunarak kurun (*Bilinmeyen kaynaklardan yüklemeye izin ver* uyarısı çıkarsa onaylayın).
+
