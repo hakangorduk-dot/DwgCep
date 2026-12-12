@@ -92,20 +92,58 @@
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
-        <!-- Measurement HUD -->
-        <TextView
-            android:id="@+id/tvMeasureInfo"
+        <!-- Measurement / Area / Search HUD -->
+        <LinearLayout
+            android:id="@+id/hudContainer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|center_horizontal"
             android:layout_marginTop="10dp"
+            android:layout_marginHorizontal="10dp"
             android:background="@color/surface_elevated"
-            android:paddingHorizontal="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
             android:paddingVertical="6dp"
-            android:textColor="@color/accent_amber"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvMeasureInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/accent_amber"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnHudUndo"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/btn_undo"
+                android:textColor="@color/accent_cyan"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnHudClear"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/btn_clear"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- Loading Overlay -->
         <LinearLayout
@@ -176,7 +214,7 @@
                 android:textSize="12sp" />
 
             <Button
-                android:id="@+id/btnLayers"
+                android:id="@+id/btnSearch"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
@@ -185,7 +223,20 @@
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:paddingHorizontal="10dp"
-                android:text="@string/btn_layers"
+                android:text="@string/btn_search"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnArea"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="@string/btn_area"
                 android:textSize="12sp" />
 
             <Button
@@ -199,6 +250,19 @@
                 android:minWidth="0dp"
                 android:paddingHorizontal="10dp"
                 android:text="@string/btn_measure"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnLayers"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="@string/btn_layers"
                 android:textSize="12sp" />
 
             <Button

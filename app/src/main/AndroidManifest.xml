@@ -32,8 +32,16 @@
                 <data android:pathPattern=".*\.DWG" />
                 <data android:pathPattern=".*\.dxf" />
                 <data android:pathPattern=".*\.DXF" />
+                <data android:pathPattern=".*\.ncz" />
+                <data android:pathPattern=".*\.NCZ" />
             </intent-filter>
         </activity>
+
+        <!-- Isolated background process: native LibreDWG crashes NEVER crash the main app! -->
+        <service
+            android:name=".DwgWorkerService"
+            android:exported="false"
+            android:process=":dwgworker" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

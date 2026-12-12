@@ -6,14 +6,14 @@
     <string name="btn_export">DXF Kaydet</string>
     <string name="btn_share">Paylaş</string>
     <string name="btn_layers">Katmanlar</string>
-    <string name="btn_measure">Ölçüm</string>
+    <string name="btn_search">Ara</string>
+    <string name="btn_measure">Mesafe</string>
+    <string name="btn_area">Alan</string>
     <string name="btn_fit">Sığdır</string>
     <string name="btn_rotate_l">90° Sol</string>
     <string name="btn_rotate_r">90° Sağ</string>
     <string name="btn_theme">Zemin</string>
-    <string name="empty_hint">Başlamak için bir DWG veya DXF dosyası açın.
-
-• 1 parmak: Kaydır
-• 2 parmak: Yakınlaştır / Döndür
-• DWG dosyaları çevrimdışı DXF'e çevrilir</string>
+    <string name="btn_undo">Geri Al</string>
+    <string name="btn_clear">Temizle</string>
+    <string name="empty_hint">Başlamak için bir DWG veya DXF dosyası açın.\n\n• 1 parmak: Kaydır\n• 2 parmak: Yakınlaştır / Döndür\n• DWG dosyaları çevrimdışı DXF formatına çevrilir</string>
 </resources>

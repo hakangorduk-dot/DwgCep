@@ -1,0 +1,669 @@
+package com.dwgcep.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var cadCanvas: CadCanvasView
+    private lateinit var tvFileName: TextView
+    private lateinit var tvStatus: TextView
+    private lateinit var tvEmptyHint: TextView
+    private lateinit var hudContainer: LinearLayout
+    private lateinit var tvMeasureInfo: TextView
+    private lateinit var btnHudUndo: Button
+    private lateinit var btnHudClear: Button
+    private lateinit var progressOverlay: LinearLayout
+    private lateinit var tvProgressText: TextView
+    private lateinit var btnMeasure: Button
+    private lateinit var btnArea: Button
+
+    private var currentDxfFile: File? = null
+    private var currentSourceDwgFile: File? = null
+    private var currentBaseName: String = "cizim"
+    private var pendingBatchUris: List<Uri> = emptyList()
+    private var selectedTargetDxfVersion: Int = 2000
+    private var lastSearchQuery: String = ""
+
+    private val trLocale = Locale("tr", "TR")
+
+    private val openSingleLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handleIncomingUri(uri)
+        }
+    }
+
+    private val openBatchFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingBatchUris = uris
+            Toast.makeText(this, "DXF dosyalarının kaydedileceği klasörü seçin", Toast.LENGTH_LONG).show()
+            pickBatchOutputFolderLauncher.launch(null)
+        }
+    }
+
+    private val pickBatchOutputFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null && pendingBatchUris.isNotEmpty()) {
+            runBatchConversion(pendingBatchUris, treeUri)
+        }
+        pendingBatchUris = emptyList()
+    }
+
+    private val saveDxfLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/dxf")
+    ) { destUri ->
+        val src = currentDxfFile
+        if (destUri != null && src != null && src.exists()) {
+            lifecycleScope.launch {
+                showLoading("DXF kaydediliyor...")
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        contentResolver.openOutputStream(destUri)?.use { out ->
+                            FileInputStream(src).use { it.copyTo(out) }
+                        }
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                hideLoading()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "DXF başarıyla kaydedildi" else "DXF kaydedilemedi",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        cadCanvas = findViewById(R.id.cadCanvas)
+        tvFileName = findViewById(R.id.tvFileName)
+        tvStatus = findViewById(R.id.tvStatus)
+        tvEmptyHint = findViewById(R.id.tvEmptyHint)
+        hudContainer = findViewById(R.id.hudContainer)
+        tvMeasureInfo = findViewById(R.id.tvMeasureInfo)
+        btnHudUndo = findViewById(R.id.btnHudUndo)
+        btnHudClear = findViewById(R.id.btnHudClear)
+        progressOverlay = findViewById(R.id.progressOverlay)
+        tvProgressText = findViewById(R.id.tvProgressText)
+        btnMeasure = findViewById(R.id.btnMeasure)
+        btnArea = findViewById(R.id.btnArea)
+
+        tvStatus.text = DwgBridge.getEngineVersionLabel()
+
+        cadCanvas.onHudChanged = { info, showControls ->
+            if (info == null) {
+                hudContainer.visibility = View.GONE
+            } else {
+                tvMeasureInfo.text = info
+                btnHudUndo.visibility = if (showControls) View.VISIBLE else View.GONE
+                btnHudClear.visibility = if (showControls) View.VISIBLE else View.GONE
+                hudContainer.visibility = View.VISIBLE
+            }
+        }
+
+        btnHudUndo.setOnClickListener { cadCanvas.undoLastPoint() }
+        btnHudClear.setOnClickListener { cadCanvas.clearTools() }
+
+        findViewById<Button>(R.id.btnOpen).setOnClickListener {
+            openSingleLauncher.launch(arrayOf("*/*"))
+        }
+
+        findViewById<Button>(R.id.btnBatch).setOnClickListener {
+            chooseDxfVersionThen {
+                openBatchFilesLauncher.launch(arrayOf("*/*"))
+            }
+        }
+
+        findViewById<Button>(R.id.btnExportDxf).setOnClickListener {
+            exportCurrentAsDxf()
+        }
+
+        findViewById<Button>(R.id.btnShareDxf).setOnClickListener {
+            shareCurrentDxf()
+        }
+
+        findViewById<Button>(R.id.btnSearch).setOnClickListener {
+            showTextSearchDialog()
+        }
+
+        findViewById<Button>(R.id.btnLayers).setOnClickListener {
+            showLayersDialog()
+        }
+
+        btnMeasure.setOnClickListener {
+            val next = if (cadCanvas.toolMode == ToolMode.DISTANCE) ToolMode.NONE else ToolMode.DISTANCE
+            setActiveTool(next)
+        }
+
+        btnArea.setOnClickListener {
+            val next = if (cadCanvas.toolMode == ToolMode.AREA) ToolMode.NONE else ToolMode.AREA
+            setActiveTool(next)
+        }
+
+        findViewById<Button>(R.id.btnFit).setOnClickListener {
+            cadCanvas.fitToScreen()
+        }
+
+        findViewById<Button>(R.id.btnRotateLeft).setOnClickListener {
+            cadCanvas.rotateBy(-90.0)
+        }
+
+        findViewById<Button>(R.id.btnRotateRight).setOnClickListener {
+            cadCanvas.rotateBy(90.0)
+        }
+
+        findViewById<Button>(R.id.btnTheme).setOnClickListener {
+            cadCanvas.darkBackground = !cadCanvas.darkBackground
+        }
+
+        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
+            handleIncomingUri(intent.data!!)
+        }
+    }
+
+    private fun setActiveTool(mode: ToolMode) {
+        cadCanvas.toolMode = mode
+        btnMeasure.text = if (mode == ToolMode.DISTANCE) "Mesafe ✓" else getString(R.string.btn_measure)
+        btnArea.text = if (mode == ToolMode.AREA) "Alan ✓" else getString(R.string.btn_area)
+    }
+
+    private fun showTextSearchDialog() {
+        val doc = cadCanvas.document
+        if (doc == null) {
+            Toast.makeText(this, "Önce bir çizim açın", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val input = EditText(this).apply {
+            hint = "Ada, parsel no veya metin yazın..."
+            setText(lastSearchQuery)
+            setSelection(text.length)
+            setPadding(48, 32, 48, 24)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Çizimde Metin Ara")
+            .setView(input)
+            .setPositiveButton("Ara") { _, _ ->
+                val query = input.text.toString().trim()
+                if (query.isNotEmpty()) {
+                    lastSearchQuery = query
+                    performTextSearch(doc, query)
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    private fun performTextSearch(doc: DxfDocument, query: String) {
+        val qLower = query.lowercase(trLocale)
+        val matches = doc.entities
+            .filterIsInstance<DxfEntity.Text>()
+            .filter { it.text.lowercase(trLocale).contains(qLower) }
+
+        if (matches.isEmpty()) {
+            Toast.makeText(this, "\"$query\" bulunamadı", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (matches.size == 1) {
+            val m = matches[0]
+            doc.layers[m.layer]?.visible = true
+            cadCanvas.focusOnWorldPoint(m.x, m.y, m.text, m.height)
+            return
+        }
+
+        val items = matches.map { "${it.text}   [${it.layer}]" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("\"$query\" — ${matches.size} sonuç")
+            .setItems(items) { _, which ->
+                val chosen = matches[which]
+                doc.layers[chosen.layer]?.visible = true
+                cadCanvas.focusOnWorldPoint(chosen.x, chosen.y, chosen.text, chosen.height)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun cleanOldCache(cacheDir: File) {
+        try {
+            cacheDir.listFiles()?.forEach { it.delete() }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleIncomingUri(uri: Uri) {
+        val displayName = getDisplayName(uri) ?: "cizim.dwg"
+        val lower = displayName.lowercase(Locale.ROOT)
+        if (!lower.endsWith(".dwg") && !lower.endsWith(".dxf") && !lower.endsWith(".ncz")) {
+            val ext = displayName.substringAfterLast('.', "")
+            Toast.makeText(
+                this,
+                "Sadece .dwg, .dxf veya .ncz açılabilir (seçilen: .$ext)",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        currentBaseName = displayName.substringBeforeLast('.', displayName)
+        tvFileName.text = displayName
+
+        lifecycleScope.launch {
+            // Release previous drawing from RAM before loading a large new file
+            cadCanvas.document = null
+            System.gc()
+
+            showLoading("Dosya hazırlanıyor...")
+            val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+            withContext(Dispatchers.IO) { cleanOldCache(cacheDir) }
+
+            val ext = when { lower.endsWith(".dxf") -> "dxf"; lower.endsWith(".ncz") -> "ncz"; else -> "dwg" }
+            val inputFile = File(cacheDir, "in_current.$ext")
+
+            val copied = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(inputFile).use { output -> input.copyTo(output, 65536) }
+                    }
+                    inputFile.exists() && inputFile.length() > 0
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+
+            if (!copied) {
+                hideLoading()
+                Toast.makeText(this@MainActivity, "Dosya okunamadı", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            if (lower.endsWith(".ncz")) {
+                currentSourceDwgFile = null
+                currentDxfFile = null
+                val sizeMb = inputFile.length() / (1024.0 * 1024.0)
+                showLoading(String.format("NetCAD NCZ okunuyor (%.1f MB)...", sizeMb))
+                val nczOutcome = withContext(Dispatchers.IO) {
+                    try {
+                        Pair(NczParser.parse(inputFile), null as String?)
+                    } catch (_: OutOfMemoryError) {
+                        System.gc()
+                        Pair(null, "NCZ dosyası telefon belleği için çok büyük")
+                    } catch (t: Throwable) {
+                        Pair(null, "NCZ okunamadı: ${t.message ?: "Bilinmeyen hata"}")
+                    }
+                }
+                hideLoading()
+                val res = nczOutcome.first
+                if (res == null) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("NCZ Açılamadı (v1.6.1)")
+                        .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                    return@launch
+                }
+                val doc = res.document
+                setActiveTool(ToolMode.NONE)
+                tvEmptyHint.visibility = View.GONE
+                cadCanvas.document = doc
+                val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
+                tvStatus.text = "v1.6.1 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                return@launch
+            }
+
+            val dxfToRender: File
+            var statusPrefix = "DXF"
+
+            if (lower.endsWith(".dxf")) {
+                currentSourceDwgFile = null
+                dxfToRender = inputFile
+            } else {
+                currentSourceDwgFile = inputFile
+                val sizeMb = inputFile.length() / (1024.0 * 1024.0)
+                showLoading(String.format("DWG → DXF dönüştürülüyor (%.1f MB)...", sizeMb))
+                val outDxf = File(cacheDir, "out_current.dxf")
+                var res = withContext(Dispatchers.IO) {
+                    DwgBridge.convertInIsolatedProcess(this@MainActivity, inputFile.absolutePath, outDxf.absolutePath, 2000, 0)
+                }
+                if (!res.success && !res.crashedNative && (!outDxf.exists() || outDxf.length() < 128L)) {
+                    showLoading("Güvenli doğrudan çıkarma deneniyor...")
+                    res = withContext(Dispatchers.IO) {
+                        DwgBridge.convertInIsolatedProcess(this@MainActivity, inputFile.absolutePath, outDxf.absolutePath, 2000, 1)
+                    }
+                }
+                if (!res.success || !outDxf.exists() || outDxf.length() < 64L) {
+                    hideLoading()
+                    val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("DWG Açılamadı (v1.6.1)")
+                        .setMessage("Dosya: $displayName\nAyrıntı: $detail")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                    return@launch
+                }
+                dxfToRender = outDxf
+                statusPrefix = "DWG (${res.sourceVersion}) → DXF (${res.outputVersion})"
+            }
+
+            currentDxfFile = dxfToRender
+            showLoading("Çizim belleğe yükleniyor...")
+            var parseResult = withContext(Dispatchers.IO) {
+                try {
+                    Pair(DxfParser.parse(dxfToRender), null as String?)
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    Pair(null, "Dosya telefon belleği için çok büyük (DXF olarak kaydedebilirsiniz)")
+                } catch (t: Throwable) {
+                    Pair(null, "DXF ayrıştırılamadı: ${t.message ?: "Bilinmeyen hata"}")
+                }
+            }
+
+            // If standard DXF yielded 0 entities on a DWG, automatically retry with direct C geometry extraction!
+            if (currentSourceDwgFile != null && (parseResult.first == null || parseResult.first!!.entities.isEmpty())) {
+                showLoading("0 nesne bulundu — doğrudan geometri çıkarılıyor...")
+                val safeDxf = File(cacheDir, "out_safe.dxf")
+                val safeRes = withContext(Dispatchers.IO) {
+                    DwgBridge.convertInIsolatedProcess(
+                        this@MainActivity,
+                        currentSourceDwgFile!!.absolutePath,
+                        safeDxf.absolutePath,
+                        2000,
+                        1
+                    )
+                }
+                if (safeRes.success && safeDxf.exists() && safeDxf.length() > 64L) {
+                    currentDxfFile = safeDxf
+                    statusPrefix = "DWG (${safeRes.sourceVersion}) → ${safeRes.outputVersion}"
+                    parseResult = withContext(Dispatchers.IO) {
+                        try {
+                            Pair(DxfParser.parse(safeDxf), null as String?)
+                        } catch (t: Throwable) {
+                            Pair(null, "DXF ayrıştırılamadı: ${t.message}")
+                        }
+                    }
+                }
+            }
+            hideLoading()
+
+            val doc = parseResult.first
+            if (doc == null) {
+                Toast.makeText(this@MainActivity, parseResult.second ?: "Çizim açılamadı", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            setActiveTool(ToolMode.NONE)
+            tvEmptyHint.visibility = View.GONE
+            cadCanvas.document = doc
+            val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
+            tvStatus.text = "v1.6.1 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            if (doc.entities.isEmpty()) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("0 Nesne Algılandı (v1.6.1)")
+                    .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
+                    .setPositiveButton("Tamam", null)
+                    .show()
+            }
+            if (doc.truncated) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Çok büyük çizim: bellek koruması için ilk ${doc.entities.size} nesne gösteriliyor (DXF kaydı tamdır).",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun exportCurrentAsDxf() {
+        val dwgFile = currentSourceDwgFile
+        val dxfFile = currentDxfFile
+        val activeDoc = cadCanvas.document
+        if ((dxfFile == null || !dxfFile.exists()) && activeDoc != null) {
+            lifecycleScope.launch {
+                showLoading("NCZ → DXF hazırlanıyor...")
+                val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+                val outDxf = File(cacheDir, "${currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")}_ncz.dxf")
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        NczParser.writeDxf(activeDoc, outDxf)
+                        outDxf.exists() && outDxf.length() > 64L
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                hideLoading()
+                if (ok) {
+                    currentDxfFile = outDxf
+                    saveDxfLauncher.launch("${currentBaseName}.dxf")
+                } else {
+                    Toast.makeText(this@MainActivity, "NCZ → DXF dönüştürülemedi", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+        if (dxfFile == null || !dxfFile.exists()) {
+            Toast.makeText(this, "Önce bir DWG, DXF veya NCZ açın", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (dwgFile != null && dwgFile.exists()) {
+            chooseDxfVersionThen {
+                lifecycleScope.launch {
+                    showLoading("Seçilen DXF sürümüne çevriliyor...")
+                    val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+                    val outDxf = File(cacheDir, "${currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")}_R${selectedTargetDxfVersion}.dxf")
+                    val res = withContext(Dispatchers.IO) {
+                        DwgBridge.convertInIsolatedProcess(this@MainActivity, dwgFile.absolutePath, outDxf.absolutePath, selectedTargetDxfVersion, 0)
+                    }
+                    hideLoading()
+                    if (res.success && outDxf.exists()) {
+                        currentDxfFile = outDxf
+                        saveDxfLauncher.launch("${currentBaseName}.dxf")
+                    } else {
+                        Toast.makeText(this@MainActivity, "Dönüşüm hatası: ${res.errorMessage}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        } else {
+            saveDxfLauncher.launch("${currentBaseName}.dxf")
+        }
+    }
+
+    private fun shareCurrentDxf() {
+        val dxfFile = currentDxfFile
+        val activeDoc = cadCanvas.document
+        if ((dxfFile == null || !dxfFile.exists()) && activeDoc != null) {
+            lifecycleScope.launch {
+                showLoading("NCZ → DXF paylaşım için hazırlanıyor...")
+                val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+                val outDxf = File(cacheDir, "${currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")}_ncz.dxf")
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        NczParser.writeDxf(activeDoc, outDxf)
+                        outDxf.exists() && outDxf.length() > 64L
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                hideLoading()
+                if (ok) {
+                    currentDxfFile = outDxf
+                    shareCurrentDxf()
+                } else {
+                    Toast.makeText(this@MainActivity, "Paylaşım için DXF oluşturulamadı", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+        if (dxfFile == null || !dxfFile.exists()) {
+            Toast.makeText(this, "Paylaşılacak DXF yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", dxfFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/dxf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, "DXF Paylaş"))
+    }
+
+    private fun chooseDxfVersionThen(onChosen: () -> Unit) {
+        val labels = arrayOf(
+            "DXF R2000 (En Uyumlu — Önerilen)",
+            "DXF R2004",
+            "DXF R2010",
+            "DXF R2013",
+            "DXF R2018",
+            "Orijinal DWG Sürümü"
+        )
+        val codes = intArrayOf(2000, 2004, 2010, 2013, 2018, 0)
+        val checkedIdx = codes.indexOf(selectedTargetDxfVersion).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle("Hedef DXF Sürümü")
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                selectedTargetDxfVersion = codes[which]
+                dialog.dismiss()
+                onChosen()
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    private fun runBatchConversion(uris: List<Uri>, treeUri: Uri) {
+        val outDirDoc = DocumentFile.fromTreeUri(this, treeUri)
+        if (outDirDoc == null || !outDirDoc.canWrite()) {
+            Toast.makeText(this, "Seçilen klasöre yazılamıyor", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        lifecycleScope.launch {
+            var okCount = 0
+            var failCount = 0
+            val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+
+            for ((idx, uri) in uris.withIndex()) {
+                val name = getDisplayName(uri) ?: "dosya_${idx + 1}.dwg"
+                val base = name.substringBeforeLast('.', name)
+                showLoading("Toplu Dönüşüm (${idx + 1}/${uris.size}): $name")
+
+                val success = withContext(Dispatchers.IO) {
+                    try {
+                        val isNcz = name.lowercase(Locale.ROOT).endsWith(".ncz")
+                        val tmpIn = File(cacheDir, if (isNcz) "batch_in_$idx.ncz" else "batch_in_$idx.dwg")
+                        val tmpOut = File(cacheDir, "batch_out_$idx.dxf")
+                        contentResolver.openInputStream(uri)?.use { inp ->
+                            FileOutputStream(tmpIn).use { out -> inp.copyTo(out, 65536) }
+                        }
+                        val okConv = if (isNcz) {
+                            val parsed = NczParser.parse(tmpIn)
+                            NczParser.writeDxf(parsed.document, tmpOut)
+                            tmpOut.exists() && tmpOut.length() > 64L
+                        } else {
+                            val res = DwgBridge.convertInIsolatedProcess(this@MainActivity, tmpIn.absolutePath, tmpOut.absolutePath, selectedTargetDxfVersion, 0)
+                            res.success && tmpOut.exists()
+                        }
+                        if (!okConv) {
+                            tmpIn.delete()
+                            tmpOut.delete()
+                            return@withContext false
+                        }
+                        val created = outDirDoc.createFile("application/dxf", "$base.dxf") ?: return@withContext false
+                        contentResolver.openOutputStream(created.uri)?.use { out ->
+                            FileInputStream(tmpOut).use { it.copyTo(out, 65536) }
+                        }
+                        tmpIn.delete()
+                        tmpOut.delete()
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+
+                if (success) okCount++ else failCount++
+            }
+
+            hideLoading()
+            Toast.makeText(
+                this@MainActivity,
+                "Tamamlandı: $okCount başarılı, $failCount hatalı",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun showLayersDialog() {
+        val doc = cadCanvas.document
+        if (doc == null || doc.layers.isEmpty()) {
+            Toast.makeText(this, "Açık çizim yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val layerList = doc.layers.values.toList()
+        val names = layerList.map { "${it.name} (${it.entityCount})" }.toTypedArray()
+        val checked = layerList.map { it.visible }.toBooleanArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Katmanlar (${layerList.size})")
+            .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                layerList[which].visible = isChecked
+                cadCanvas.invalidate()
+            }
+            .setNeutralButton("Tümünü Aç") { _, _ ->
+                layerList.forEach { it.visible = true }
+                cadCanvas.invalidate()
+            }
+            .setNegativeButton("Tümünü Kapat") { _, _ ->
+                layerList.forEach { it.visible = false }
+                cadCanvas.invalidate()
+            }
+            .setPositiveButton("Kapat", null)
+            .show()
+    }
+
+    private fun getDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return uri.lastPathSegment
+    }
+
+    private fun showLoading(msg: String) {
+        tvProgressText.text = msg
+        progressOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideLoading() {
+        progressOverlay.visibility = View.GONE
+    }
+}
