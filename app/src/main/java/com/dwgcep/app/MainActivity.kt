@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +40,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvProgressText: TextView
     private lateinit var btnMeasure: Button
     private lateinit var btnArea: Button
+    private lateinit var ifcHudBar: LinearLayout
+    private lateinit var ifcClipBar: LinearLayout
+    private lateinit var tvClipLabel: TextView
+    private lateinit var seekClipZ: SeekBar
+    private lateinit var ifcInfoBar: LinearLayout
+    private lateinit var tvIfcElemTitle: TextView
+    private lateinit var tvIfcElemSub: TextView
+    private var selectedIfcGroup: IfcMeshGroup? = null
 
     private var currentDxfFile: File? = null
     private var currentSourceDwgFile: File? = null
@@ -120,6 +129,47 @@ class MainActivity : AppCompatActivity() {
         tvProgressText = findViewById(R.id.tvProgressText)
         btnMeasure = findViewById(R.id.btnMeasure)
         btnArea = findViewById(R.id.btnArea)
+        ifcHudBar = findViewById(R.id.ifcHudBar)
+        ifcClipBar = findViewById(R.id.ifcClipBar)
+        tvClipLabel = findViewById(R.id.tvClipLabel)
+        seekClipZ = findViewById(R.id.seekClipZ)
+        ifcInfoBar = findViewById(R.id.ifcInfoBar)
+        tvIfcElemTitle = findViewById(R.id.tvIfcElemTitle)
+        tvIfcElemSub = findViewById(R.id.tvIfcElemSub)
+
+        findViewById<Button>(R.id.btnView3D).setOnClickListener { ifc3dView.setViewPreset("3D") }
+        findViewById<Button>(R.id.btnViewPlan).setOnClickListener { ifc3dView.setViewPreset("PLAN") }
+        findViewById<Button>(R.id.btnViewFront).setOnClickListener { ifc3dView.setViewPreset("FRONT") }
+        findViewById<Button>(R.id.btnViewSide).setOnClickListener { ifc3dView.setViewPreset("SIDE") }
+        findViewById<Button>(R.id.btnToggleClip).setOnClickListener {
+            val show = ifcClipBar.visibility != View.VISIBLE
+            ifcClipBar.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) {
+                seekClipZ.progress = 100
+                ifc3dView.document?.let { ifc3dView.setClipZ(it.maxZ + 1f) }
+            }
+        }
+        seekClipZ.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val doc = ifc3dView.document ?: return
+                val zVal = if (progress >= 100) doc.maxZ + 1f else doc.minZ + (doc.maxZ - doc.minZ) * (progress / 100f)
+                ifc3dView.setClipZ(zVal)
+                tvClipLabel.text = if (progress >= 100) "Z: Tümü" else String.format(Locale.US, "Z ≤ %.1fm", zVal)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        ifc3dView.onElementPicked = { grp ->
+            runOnUiThread { showSelectedIfcElement(grp) }
+        }
+        findViewById<Button>(R.id.btnIfcProps).setOnClickListener {
+            selectedIfcGroup?.let { showIfcElementDetailsDialog(it) }
+        }
+        findViewById<Button>(R.id.btnIfcInfoClose).setOnClickListener {
+            selectedIfcGroup = null
+            ifcInfoBar.visibility = View.GONE
+            ifc3dView.clearSelection()
+        }
 
         tvStatus.text = DwgBridge.getEngineVersionLabel()
 
@@ -227,10 +277,17 @@ class MainActivity : AppCompatActivity() {
                         if (found.isEmpty()) {
                             Toast.makeText(this, "\"$q\" bulunamadı", Toast.LENGTH_SHORT).show()
                         } else {
-                            val items = found.take(60).map { "${it.name}  [${it.categoryLabel} • ${it.storey}]" }.toTypedArray()
+                            val shown = found.take(60)
+                            val items = shown.map { "${it.name}  [${it.categoryLabel} • ${it.storey}]" }.toTypedArray()
                             AlertDialog.Builder(this)
                                 .setTitle("\"$q\" — ${found.size} eleman")
-                                .setItems(items, null)
+                                .setItems(items) { _, which ->
+                                    val chosen = shown[which]
+                                    ifcDoc.categories[chosen.type]?.visible = true
+                                    ifcDoc.storeys[chosen.storey]?.visible = true
+                                    ifc3dView.focusOnGroup(chosen)
+                                    showSelectedIfcElement(chosen)
+                                }
                                 .setPositiveButton("Kapat", null)
                                 .show()
                         }
@@ -325,6 +382,10 @@ class MainActivity : AppCompatActivity() {
             cadCanvas.document = null
             ifc3dView.document = null
             ifc3dView.visibility = View.GONE
+            ifcHudBar.visibility = View.GONE
+            ifcClipBar.visibility = View.GONE
+            ifcInfoBar.visibility = View.GONE
+            selectedIfcGroup = null
             cadCanvas.visibility = View.VISIBLE
             System.gc()
 
@@ -371,7 +432,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v1.7)")
+                        .setTitle("IFC Açılamadı (v1.8)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -381,8 +442,12 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.visibility = View.GONE
                 ifc3dView.visibility = View.VISIBLE
+                ifcHudBar.visibility = View.VISIBLE
+                ifcClipBar.visibility = View.GONE
+                seekClipZ.progress = 100
+                tvClipLabel.text = "Z: Tümü"
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v1.7 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v1.8 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -405,7 +470,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v1.7)")
+                        .setTitle("NCZ Açılamadı (v1.8)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -416,7 +481,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v1.7 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                tvStatus.text = "v1.8 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
                 return@launch
             }
 
@@ -444,7 +509,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v1.7)")
+                        .setTitle("DWG Açılamadı (v1.8)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -504,10 +569,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v1.7 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v1.8 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v1.7)")
+                    .setTitle("0 Nesne Algılandı (v1.8)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -830,5 +895,40 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideLoading() {
         progressOverlay.visibility = View.GONE
+    }
+
+    private fun showSelectedIfcElement(grp: IfcMeshGroup?) {
+        selectedIfcGroup = grp
+        if (grp == null) {
+            ifcInfoBar.visibility = View.GONE
+            return
+        }
+        tvIfcElemTitle.text = "${grp.name}  [${grp.categoryLabel}]"
+        val dims = String.format(Locale.US, "%.2f×%.2f×%.2f m", grp.sizeX, grp.sizeY, grp.sizeZ)
+        val matPart = if (grp.material.isNotBlank()) " • ${grp.material}" else ""
+        tvIfcElemSub.text = "${grp.storey} • $dims$matPart"
+        ifcInfoBar.visibility = View.VISIBLE
+    }
+
+    private fun showIfcElementDetailsDialog(grp: IfcMeshGroup) {
+        val sb = StringBuilder()
+        sb.append("Eleman: ").append(grp.name).append("\n")
+        sb.append("Sınıf: ").append(grp.categoryLabel).append(" (").append(grp.type).append(")\n")
+        sb.append("Kat: ").append(grp.storey).append("\n")
+        if (grp.profileName.isNotBlank()) sb.append("Kesit / Profil: ").append(grp.profileName).append("\n")
+        if (grp.material.isNotBlank()) sb.append("Malzeme: ").append(grp.material).append("\n")
+        sb.append(String.format(Locale.US, "Boyutlar (X×Y×Z): %.2f × %.2f × %.2f m\n", grp.sizeX, grp.sizeY, grp.sizeZ))
+        sb.append(String.format(Locale.US, "Kot (Z): %.2f m .. %.2f m\n", grp.minZ, grp.maxZ))
+        if (grp.properties.isNotEmpty()) {
+            sb.append("\nBIM Özellikleri (Pset / Metraj):\n")
+            for ((k, v) in grp.properties) {
+                sb.append("• ").append(k).append(": ").append(v).append("\n")
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("BIM Eleman Bilgisi")
+            .setMessage(sb.toString().trim())
+            .setPositiveButton("Kapat", null)
+            .show()
     }
 }
