@@ -47,7 +47,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ifcInfoBar: LinearLayout
     private lateinit var tvIfcElemTitle: TextView
     private lateinit var tvIfcElemSub: TextView
+    private lateinit var btnClipAxis: Button
+    private lateinit var btnIfcShowAll: Button
     private var selectedIfcGroup: IfcMeshGroup? = null
+    private var currentClipAxis: Int = 0 // 0=Z, 1=X, 2=Y
 
     private var currentDxfFile: File? = null
     private var currentSourceDwgFile: File? = null
@@ -136,6 +139,8 @@ class MainActivity : AppCompatActivity() {
         ifcInfoBar = findViewById(R.id.ifcInfoBar)
         tvIfcElemTitle = findViewById(R.id.tvIfcElemTitle)
         tvIfcElemSub = findViewById(R.id.tvIfcElemSub)
+        btnClipAxis = findViewById(R.id.btnClipAxis)
+        btnIfcShowAll = findViewById(R.id.btnIfcShowAll)
 
         findViewById<Button>(R.id.btnView3D).setOnClickListener { ifc3dView.setViewPreset("3D") }
         findViewById<Button>(R.id.btnViewPlan).setOnClickListener { ifc3dView.setViewPreset("PLAN") }
@@ -146,21 +151,53 @@ class MainActivity : AppCompatActivity() {
             ifcClipBar.visibility = if (show) View.VISIBLE else View.GONE
             if (!show) {
                 seekClipZ.progress = 100
-                ifc3dView.document?.let { ifc3dView.setClipZ(it.maxZ + 1f) }
+                ifc3dView.clearClipPlane()
+                tvClipLabel.text = "Tümü"
             }
+        }
+        btnClipAxis.setOnClickListener {
+            currentClipAxis = (currentClipAxis + 1) % 3
+            val axisName = when (currentClipAxis) { 1 -> "X"; 2 -> "Y"; else -> "Z" }
+            btnClipAxis.text = "$axisName ▾"
+            applyClipSlider(seekClipZ.progress)
         }
         seekClipZ.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val doc = ifc3dView.document ?: return
-                val zVal = if (progress >= 100) doc.maxZ + 1f else doc.minZ + (doc.maxZ - doc.minZ) * (progress / 100f)
-                ifc3dView.setClipZ(zVal)
-                tvClipLabel.text = if (progress >= 100) "Z: Tümü" else String.format(Locale.US, "Z ≤ %.1fm", zVal)
+                applyClipSlider(progress)
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
+        btnIfcShowAll.setOnClickListener {
+            ifc3dView.showAllElements()
+            btnIfcShowAll.visibility = View.GONE
+        }
         ifc3dView.onElementPicked = { grp ->
             runOnUiThread { showSelectedIfcElement(grp) }
+        }
+        ifc3dView.onMeasureHudChanged = { info, showControls ->
+            runOnUiThread {
+                if (info == null) {
+                    hudContainer.visibility = View.GONE
+                } else {
+                    tvMeasureInfo.text = info
+                    btnHudUndo.visibility = if (showControls) View.VISIBLE else View.GONE
+                    btnHudClear.visibility = if (showControls) View.VISIBLE else View.GONE
+                    hudContainer.visibility = View.VISIBLE
+                }
+            }
+        }
+        findViewById<Button>(R.id.btnIfcHide).setOnClickListener {
+            val grp = selectedIfcGroup ?: return@setOnClickListener
+            ifc3dView.hideElement(grp.id)
+            selectedIfcGroup = null
+            ifcInfoBar.visibility = View.GONE
+            btnIfcShowAll.visibility = View.VISIBLE
+        }
+        findViewById<Button>(R.id.btnIfcIsolate).setOnClickListener {
+            val grp = selectedIfcGroup ?: return@setOnClickListener
+            ifc3dView.isolateElement(grp.id)
+            btnIfcShowAll.visibility = if (ifc3dView.hasHiddenOrIsolated()) View.VISIBLE else View.GONE
         }
         findViewById<Button>(R.id.btnIfcProps).setOnClickListener {
             selectedIfcGroup?.let { showIfcElementDetailsDialog(it) }
@@ -184,8 +221,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnHudUndo.setOnClickListener { cadCanvas.undoLastPoint() }
-        btnHudClear.setOnClickListener { cadCanvas.clearTools() }
+        btnHudUndo.setOnClickListener {
+            if (ifc3dView.visibility == View.VISIBLE) ifc3dView.undoMeasurementPoint() else cadCanvas.undoLastPoint()
+        }
+        btnHudClear.setOnClickListener {
+            if (ifc3dView.visibility == View.VISIBLE) {
+                ifc3dView.measureMode = false
+                btnMeasure.text = getString(R.string.btn_measure)
+            } else {
+                cadCanvas.clearTools()
+            }
+        }
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             openSingleLauncher.launch(arrayOf("*/*"))
@@ -214,8 +260,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnMeasure.setOnClickListener {
-            val next = if (cadCanvas.toolMode == ToolMode.DISTANCE) ToolMode.NONE else ToolMode.DISTANCE
-            setActiveTool(next)
+            if (ifc3dView.visibility == View.VISIBLE && ifc3dView.document != null) {
+                val next3d = !ifc3dView.measureMode
+                ifc3dView.measureMode = next3d
+                btnMeasure.text = if (next3d) "3D Ölçüm ✓" else getString(R.string.btn_measure)
+            } else {
+                val next = if (cadCanvas.toolMode == ToolMode.DISTANCE) ToolMode.NONE else ToolMode.DISTANCE
+                setActiveTool(next)
+            }
         }
 
         btnArea.setOnClickListener {
@@ -432,7 +484,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v1.8)")
+                        .setTitle("IFC Açılamadı (v1.9)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -444,10 +496,15 @@ class MainActivity : AppCompatActivity() {
                 ifc3dView.visibility = View.VISIBLE
                 ifcHudBar.visibility = View.VISIBLE
                 ifcClipBar.visibility = View.GONE
+                btnIfcShowAll.visibility = View.GONE
+                currentClipAxis = 0
+                btnClipAxis.text = "Z ▾"
                 seekClipZ.progress = 100
-                tvClipLabel.text = "Z: Tümü"
+                tvClipLabel.text = "Tümü"
+                ifc3dView.measureMode = false
+                btnMeasure.text = getString(R.string.btn_measure)
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v1.8 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v1.9 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -470,7 +527,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v1.8)")
+                        .setTitle("NCZ Açılamadı (v1.9)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -481,7 +538,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v1.8 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                tvStatus.text = "v1.9 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
                 return@launch
             }
 
@@ -509,7 +566,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v1.8)")
+                        .setTitle("DWG Açılamadı (v1.9)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -569,10 +626,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v1.8 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v1.9 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v1.8)")
+                    .setTitle("0 Nesne Algılandı (v1.9)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -895,6 +952,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideLoading() {
         progressOverlay.visibility = View.GONE
+    }
+
+    private fun applyClipSlider(progress: Int) {
+        val doc = ifc3dView.document ?: return
+        val minV = when (currentClipAxis) { 1 -> doc.minX; 2 -> doc.minY; else -> doc.minZ }
+        val maxV = when (currentClipAxis) { 1 -> doc.maxX; 2 -> doc.maxY; else -> doc.maxZ }
+        val axisName = when (currentClipAxis) { 1 -> "X"; 2 -> "Y"; else -> "Z" }
+        if (progress >= 100) {
+            ifc3dView.clearClipPlane()
+            tvClipLabel.text = "Tümü"
+        } else {
+            val v = minV + (maxV - minV) * (progress / 100f)
+            ifc3dView.setClipPlane(currentClipAxis, v)
+            tvClipLabel.text = String.format(Locale.US, "%s ≤ %.1fm", axisName, v)
+        }
     }
 
     private fun showSelectedIfcElement(grp: IfcMeshGroup?) {

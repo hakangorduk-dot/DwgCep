@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.Locale
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
@@ -27,6 +28,20 @@ class Ifc3DView @JvmOverloads constructor(
     private val renderer = IfcRenderer()
 
     var onElementPicked: ((IfcMeshGroup?) -> Unit)? = null
+    var onMeasureHudChanged: ((String?, Boolean) -> Unit)? = null
+
+    var measureMode: Boolean = false
+        set(value) {
+            field = value
+            if (!value) {
+                clearMeasurement()
+            } else {
+                renderer.measureP1 = null
+                renderer.measureP2 = null
+                requestRender()
+                onMeasureHudChanged?.invoke("3D Ölçüm: 1. yüzeye dokunun", true)
+            }
+        }
 
     var document: IfcDocument? = null
         set(value) {
@@ -80,17 +95,68 @@ class Ifc3DView @JvmOverloads constructor(
         requestRender()
     }
 
-    fun setClipZ(z: Float) {
-        renderer.clipZ = z
+    // axis: 0=Z, 1=X, 2=Y
+    fun setClipPlane(axis: Int, value: Float) {
+        renderer.clipAxis = axis
+        renderer.clipVal = value
         requestRender()
     }
+
+    fun clearClipPlane() {
+        renderer.clipAxis = 0
+        renderer.clipVal = Float.POSITIVE_INFINITY
+        requestRender()
+    }
+
+    fun hideElement(elementId: Int) {
+        renderer.hiddenIds.add(elementId)
+        if (renderer.selectedElementId == elementId) renderer.selectedElementId = -1
+        requestRender()
+    }
+
+    fun isolateElement(elementId: Int) {
+        renderer.isolatedId = if (renderer.isolatedId == elementId) -1 else elementId
+        renderer.hiddenIds.remove(elementId)
+        requestRender()
+    }
+
+    fun showAllElements() {
+        renderer.hiddenIds.clear()
+        renderer.isolatedId = -1
+        requestRender()
+    }
+
+    fun hasHiddenOrIsolated(): Boolean = renderer.hiddenIds.isNotEmpty() || renderer.isolatedId != -1
 
     fun clearSelection() {
         renderer.selectedElementId = -1
         requestRender()
     }
 
+    fun clearMeasurement() {
+        renderer.measureP1 = null
+        renderer.measureP2 = null
+        requestRender()
+        onMeasureHudChanged?.invoke(null, false)
+    }
+
+    fun undoMeasurementPoint() {
+        if (renderer.measureP2 != null) {
+            renderer.measureP2 = null
+            requestRender()
+            onMeasureHudChanged?.invoke("3D Ölçüm: 2. yüzeye dokunun", true)
+        } else {
+            renderer.measureP1 = null
+            requestRender()
+            onMeasureHudChanged?.invoke(if (measureMode) "3D Ölçüm: 1. yüzeye dokunun" else null, measureMode)
+        }
+    }
+
     fun focusOnGroup(grp: IfcMeshGroup) {
+        renderer.hiddenIds.remove(grp.id)
+        if (renderer.isolatedId != -1 && renderer.isolatedId != grp.id) {
+            renderer.isolatedId = -1
+        }
         renderer.selectedElementId = grp.id
         renderer.focusOn(grp)
         requestRender()
@@ -148,10 +214,37 @@ class Ifc3DView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP -> {
                 if (!moved && (event.eventTime - downTime) < 320L && width > 0 && height > 0) {
-                    val hit = renderer.pickAt(event.x, event.y, width, height)
-                    renderer.selectedElementId = hit?.id ?: -1
-                    requestRender()
-                    onElementPicked?.invoke(hit)
+                    val hit = renderer.pickHitAt(event.x, event.y, width, height)
+                    if (measureMode) {
+                        if (hit != null) {
+                            val pt = floatArrayOf(hit.x, hit.y, hit.z)
+                            if (renderer.measureP1 == null || renderer.measureP2 != null) {
+                                renderer.measureP1 = pt
+                                renderer.measureP2 = null
+                                requestRender()
+                                onMeasureHudChanged?.invoke("1. nokta alındı — 2. yüzeye dokunun", true)
+                            } else {
+                                val p1 = renderer.measureP1!!
+                                renderer.measureP2 = pt
+                                requestRender()
+                                val ddx = pt[0] - p1[0]
+                                val ddy = pt[1] - p1[1]
+                                val ddz = pt[2] - p1[2]
+                                val dist3d = sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+                                val horiz = sqrt(ddx * ddx + ddy * ddy)
+                                val msg = String.format(
+                                    Locale.US,
+                                    "3D: %.2f m  |  Yatay: %.2f m  |  ΔZ: %.2f m",
+                                    dist3d, horiz, abs(ddz)
+                                )
+                                onMeasureHudChanged?.invoke(msg, true)
+                            }
+                        }
+                    } else {
+                        renderer.selectedElementId = hit?.group?.id ?: -1
+                        requestRender()
+                        onElementPicked?.invoke(hit?.group)
+                    }
                 }
                 touchMode = 0
             }
@@ -162,14 +255,22 @@ class Ifc3DView @JvmOverloads constructor(
         return true
     }
 
+    private class PickHit(val group: IfcMeshGroup, val x: Float, val y: Float, val z: Float)
     private class GpuMesh(val group: IfcMeshGroup, val buffer: FloatBuffer)
 
     private class IfcRenderer : Renderer {
         @Volatile var darkBackground: Boolean = true
         @Volatile var yawDeg: Float = 42f
         @Volatile var pitchDeg: Float = 26f
-        @Volatile var clipZ: Float = Float.POSITIVE_INFINITY
+        @Volatile var clipAxis: Int = 0 // 0=Z, 1=X, 2=Y
+        @Volatile var clipVal: Float = Float.POSITIVE_INFINITY
         @Volatile var selectedElementId: Int = -1
+        @Volatile var isolatedId: Int = -1
+        val hiddenIds: MutableSet<Int> = java.util.Collections.synchronizedSet(HashSet())
+
+        @Volatile var measureP1: FloatArray? = null
+        @Volatile var measureP2: FloatArray? = null
+
         @Volatile private var distance: Float = 30f
         @Volatile private var targetX: Float = 0f
         @Volatile private var targetY: Float = 0f
@@ -184,9 +285,16 @@ class Ifc3DView @JvmOverloads constructor(
         private var program = 0
         private var uMvpLoc = 0
         private var uColorLoc = 0
-        private var uClipZLoc = 0
+        private var uClipAxisLoc = 0
+        private var uClipValLoc = 0
         private var aPosLoc = 0
         private var aNormLoc = 0
+
+        private var lineProgram = 0
+        private var uLineMvpLoc = 0
+        private var uLineColorLoc = 0
+        private var aLinePosLoc = 0
+        private val lineBuf: FloatBuffer = ByteBuffer.allocateDirect(6 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
         private val projMat = FloatArray(16)
         private val viewMat = FloatArray(16)
@@ -199,12 +307,17 @@ class Ifc3DView @JvmOverloads constructor(
             pendingDoc = doc
             docDirty = true
             selectedElementId = -1
+            isolatedId = -1
+            hiddenIds.clear()
+            measureP1 = null
+            measureP2 = null
+            clipAxis = 0
             if (doc != null) {
                 modelRadius = doc.radius
-                clipZ = doc.maxZ + 1f
+                clipVal = doc.maxZ + 1f
                 resetCameraInternal(doc)
             } else {
-                clipZ = Float.POSITIVE_INFINITY
+                clipVal = Float.POSITIVE_INFINITY
             }
         }
 
@@ -245,7 +358,7 @@ class Ifc3DView @JvmOverloads constructor(
             targetZ += dyPx * scale
         }
 
-        fun pickAt(sx: Float, sy: Float, vw: Int, vh: Int): IfcMeshGroup? {
+        fun pickHitAt(sx: Float, sy: Float, vw: Int, vh: Int): PickHit? {
             val doc = activeDoc ?: return null
             if (!hasMvp) return null
             val inv = FloatArray(16)
@@ -273,11 +386,13 @@ class Ifc3DView @JvmOverloads constructor(
 
             var bestT = Float.POSITIVE_INFINITY
             var bestGroup: IfcMeshGroup? = null
-            val cz = clipZ
+            val cAxis = clipAxis
+            val cVal = clipVal
 
             for (grp in doc.groups) {
                 if (!isGroupVisible(doc, grp)) continue
-                if (grp.minZ > cz) continue
+                val minCoord = when (cAxis) { 1 -> grp.minX; 2 -> grp.minY; else -> grp.minZ }
+                if (minCoord > cVal) continue
                 if (!rayIntersectsAabb(ox, oy, oz, dx, dy, dz, grp.minX, grp.minY, grp.minZ, grp.maxX, grp.maxY, grp.maxZ, bestT)) continue
                 val vd = grp.vertexData
                 var i = 0
@@ -289,8 +404,9 @@ class Ifc3DView @JvmOverloads constructor(
                         vd[i + 12], vd[i + 13], vd[i + 14]
                     )
                     if (t > 0f && t < bestT) {
-                        val hitZ = oz + dz * t
-                        if (hitZ <= cz) {
+                        val hx = ox + dx * t; val hy = oy + dy * t; val hz = oz + dz * t
+                        val hitCoord = when (cAxis) { 1 -> hx; 2 -> hy; else -> hz }
+                        if (hitCoord <= cVal) {
                             bestT = t
                             bestGroup = grp
                         }
@@ -298,7 +414,8 @@ class Ifc3DView @JvmOverloads constructor(
                     i += 18
                 }
             }
-            return bestGroup
+            val g = bestGroup ?: return null
+            return PickHit(g, ox + dx * bestT, oy + dy * bestT, oz + dz * bestT)
         }
 
         private fun rayIntersectsAabb(
@@ -358,10 +475,10 @@ class Ifc3DView @JvmOverloads constructor(
                 attribute vec3 aPos;
                 attribute vec3 aNorm;
                 varying float vLight;
-                varying float vWorldZ;
+                varying vec3 vWorldPos;
                 void main() {
                     gl_Position = uMvp * vec4(aPos, 1.0);
-                    vWorldZ = aPos.z;
+                    vWorldPos = aPos;
                     vec3 n = normalize(aNorm);
                     vec3 l1 = normalize(vec3(0.55, 0.35, 0.76));
                     vec3 l2 = normalize(vec3(-0.45, -0.55, 0.35));
@@ -374,11 +491,13 @@ class Ifc3DView @JvmOverloads constructor(
             val fs = """
                 precision mediump float;
                 uniform vec4 uColor;
-                uniform float uClipZ;
+                uniform int uClipAxis;
+                uniform float uClipVal;
                 varying float vLight;
-                varying float vWorldZ;
+                varying vec3 vWorldPos;
                 void main() {
-                    if (vWorldZ > uClipZ) discard;
+                    float c = (uClipAxis == 1) ? vWorldPos.x : ((uClipAxis == 2) ? vWorldPos.y : vWorldPos.z);
+                    if (c > uClipVal) discard;
                     gl_FragColor = vec4(uColor.rgb * vLight, uColor.a);
                 }
             """.trimIndent()
@@ -386,9 +505,32 @@ class Ifc3DView @JvmOverloads constructor(
             program = linkProgram(compileShader(GLES20.GL_VERTEX_SHADER, vs), compileShader(GLES20.GL_FRAGMENT_SHADER, fs))
             uMvpLoc = GLES20.glGetUniformLocation(program, "uMvp")
             uColorLoc = GLES20.glGetUniformLocation(program, "uColor")
-            uClipZLoc = GLES20.glGetUniformLocation(program, "uClipZ")
+            uClipAxisLoc = GLES20.glGetUniformLocation(program, "uClipAxis")
+            uClipValLoc = GLES20.glGetUniformLocation(program, "uClipVal")
             aPosLoc = GLES20.glGetAttribLocation(program, "aPos")
             aNormLoc = GLES20.glGetAttribLocation(program, "aNorm")
+
+            val lvs = """
+                uniform mat4 uMvp;
+                attribute vec3 aPos;
+                void main() {
+                    gl_Position = uMvp * vec4(aPos, 1.0);
+                    gl_PointSize = 18.0;
+                }
+            """.trimIndent()
+
+            val lfs = """
+                precision mediump float;
+                uniform vec4 uColor;
+                void main() {
+                    gl_FragColor = uColor;
+                }
+            """.trimIndent()
+
+            lineProgram = linkProgram(compileShader(GLES20.GL_VERTEX_SHADER, lvs), compileShader(GLES20.GL_FRAGMENT_SHADER, lfs))
+            uLineMvpLoc = GLES20.glGetUniformLocation(lineProgram, "uMvp")
+            uLineColorLoc = GLES20.glGetUniformLocation(lineProgram, "uColor")
+            aLinePosLoc = GLES20.glGetAttribLocation(lineProgram, "aPos")
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -438,7 +580,8 @@ class Ifc3DView @JvmOverloads constructor(
 
             GLES20.glUseProgram(program)
             GLES20.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMat, 0)
-            GLES20.glUniform1f(uClipZLoc, clipZ)
+            GLES20.glUniform1i(uClipAxisLoc, clipAxis)
+            GLES20.glUniform1f(uClipValLoc, clipVal)
             GLES20.glEnableVertexAttribArray(aPosLoc)
             GLES20.glEnableVertexAttribArray(aNormLoc)
 
@@ -468,9 +611,38 @@ class Ifc3DView @JvmOverloads constructor(
 
             GLES20.glDisableVertexAttribArray(aPosLoc)
             GLES20.glDisableVertexAttribArray(aNormLoc)
+
+            // Pass 3: 3D Measurement Overlay (always visible on top)
+            val p1 = measureP1
+            if (p1 != null && lineProgram != 0) {
+                val p2 = measureP2
+                GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+                GLES20.glUseProgram(lineProgram)
+                GLES20.glUniformMatrix4fv(uLineMvpLoc, 1, false, mvpMat, 0)
+                GLES20.glEnableVertexAttribArray(aLinePosLoc)
+                lineBuf.clear()
+                lineBuf.put(p1[0]); lineBuf.put(p1[1]); lineBuf.put(p1[2])
+                if (p2 != null) {
+                    lineBuf.put(p2[0]); lineBuf.put(p2[1]); lineBuf.put(p2[2])
+                }
+                lineBuf.position(0)
+                GLES20.glVertexAttribPointer(aLinePosLoc, 3, GLES20.GL_FLOAT, false, 0, lineBuf)
+                GLES20.glUniform4f(uLineColorLoc, 1.0f, 0.78f, 0.10f, 1.0f)
+                if (p2 != null) {
+                    GLES20.glLineWidth(5f)
+                    GLES20.glDrawArrays(GLES20.GL_LINES, 0, 2)
+                    GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 2)
+                } else {
+                    GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
+                }
+                GLES20.glDisableVertexAttribArray(aLinePosLoc)
+                GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            }
         }
 
         private fun isGroupVisible(doc: IfcDocument, grp: IfcMeshGroup): Boolean {
+            if (isolatedId != -1) return grp.id == isolatedId
+            if (hiddenIds.contains(grp.id)) return false
             if (doc.categories[grp.type]?.visible == false) return false
             if (doc.storeys[grp.storey]?.visible == false) return false
             return true

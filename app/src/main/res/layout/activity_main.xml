@@ -236,6 +236,20 @@
                     android:text="Kesit"
                     android:textColor="@color/accent_amber"
                     android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnIfcShowAll"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="Tümü"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <LinearLayout
@@ -250,11 +264,25 @@
                 android:paddingVertical="4dp"
                 android:visibility="gone">
 
+                <Button
+                    android:id="@+id/btnClipAxis"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:text="Z ▾"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="11sp" />
+
                 <TextView
                     android:id="@+id/tvClipLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Z Kesit"
+                    android:paddingStart="4dp"
+                    android:text="Tümü"
                     android:textColor="@color/accent_amber"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -310,6 +338,32 @@
             </LinearLayout>
 
             <Button
+                android:id="@+id/btnIfcHide"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="6dp"
+                android:text="Gizle"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnIfcIsolate"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="6dp"
+                android:text="İzole"
+                android:textColor="@color/accent_cyan"
+                android:textSize="11sp" />
+
+            <Button
                 android:id="@+id/btnIfcProps"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
@@ -317,8 +371,8 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
-                android:text="Özellikler"
+                android:paddingHorizontal="6dp"
+                android:text="Bilgi"
                 android:textColor="@color/accent_amber"
                 android:textSize="11sp" />
 
