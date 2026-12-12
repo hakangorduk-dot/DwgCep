@@ -428,9 +428,9 @@ object IfcParser {
                     val setName = if (args.size >= 2) decodeStepString(args[1]) else ""
                     if (setName.isNotBlank()) setName
                     else if (args.isNotEmpty()) {
-                        parseRefList(args[0]).mapNotNull { lid ->
-                            resolveMaterialName(lid, depth + 1).takeIf { it.isNotBlank() }
-                        }.distinct().take(3).joinToString(" / ")
+                        parseRefList(args[0]).map { lid ->
+                            resolveMaterialName(lid, depth + 1)
+                        }.filter { it.isNotBlank() }.distinct().take(3).joinToString(" / ")
                     } else ""
                 }
                 "IFCMATERIALLAYER", "IFCMATERIALPROFILE" -> {
@@ -439,9 +439,9 @@ object IfcParser {
                 }
                 "IFCMATERIALLIST" -> {
                     if (args.isNotEmpty()) {
-                        parseRefList(args[0]).mapNotNull { mid ->
-                            resolveMaterialName(mid, depth + 1).takeIf { it.isNotBlank() }
-                        }.distinct().take(3).joinToString(" / ")
+                        parseRefList(args[0]).map { mid ->
+                            resolveMaterialName(mid, depth + 1)
+                        }.filter { it.isNotBlank() }.distinct().take(3).joinToString(" / ")
                     } else ""
                 }
                 "IFCMATERIALPROFILESETUSAGE" -> if (args.isNotEmpty()) resolveMaterialName(parseRef(args[0]), depth + 1) else ""
@@ -449,8 +449,8 @@ object IfcParser {
                     val nm = if (args.isNotEmpty()) decodeStepString(args[0]) else ""
                     if (nm.isNotBlank()) nm
                     else if (args.size >= 3) {
-                        parseRefList(args[2]).mapNotNull { resolveMaterialName(it, depth + 1).takeIf { s -> s.isNotBlank() } }
-                            .distinct().take(2).joinToString(" / ")
+                        parseRefList(args[2]).map { resolveMaterialName(it, depth + 1) }
+                            .filter { it.isNotBlank() }.distinct().take(2).joinToString(" / ")
                     } else ""
                 }
                 else -> ""
