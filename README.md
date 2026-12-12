@@ -1,25 +1,25 @@
-# DwgCep — Çevrimdışı DWG, DXF ve NetCAD NCZ Görüntüleyici (Android)
+# DwgCep — Offline DWG, DXF & NetCAD NCZ Viewer for Android
 
-**DwgCep**, reklam, abonelik veya bulut yüklemesi olmadan doğrudan telefon üzerinde **DWG**, **DXF** ve **NetCAD (.NCZ)** çizimlerini açan ve **DXF** formatına dönüştüren hafif, açık kaynaklı bir Android uygulamasıdır.
+**DwgCep** is a lightweight, fully offline, ad-free open-source Android app for viewing **AutoCAD DWG**, **DXF**, and **NetCAD (.NCZ)** drawings and converting them to **DXF** directly on your device — no cloud uploads, subscriptions, or internet connection required.
 
-## Özellikler
+## Features
 
-- **Geniş CAD & Harita Format Desteği:** AutoCAD **DWG** (R2000–R2018), **DXF** ve **NetCAD (.NCZ)** dosyalarını tamamen çevrimdışı açar.
-- **İzole LibreDWG 0.15 Motoru:** Yerel `arm64-v8a` C motoru ayrı bir Android sürecinde (`:dwgworker`) çalışır; büyük veya sorunlu DWG dosyalarında uygulamanın çökmesini önler.
-- **Çevrimdışı DXF Dönüştürme:** Tekil veya **Toplu DXF** moduyla DWG ve NCZ dosyalarını R2000 / R2004 / R2010 / R2013 / R2018 DXF olarak kaydeder ve paylaşır.
-- **Saha Ölçüm Araçları:** Köşeye otomatik yakalama (vertex snap) ile **Mesafe** ve çokgen **Alan / Çevre (m²)** ölçümü.
-- **Türkçe Karakter & Metin Arama:** Çizim içinde Türkçe karakter duyarlı ada/parsel/metin araması yapıp hedefe odaklanır; `Ø / Φ / ± / °` gibi mühendislik sembollerini doğru gösterir.
-- **Akıcı 2D Görüntüleyici:** 1 parmak kaydırma, 2 parmak yakınlaştırma ve serbest döndürme, 90° döndürme, katman açma/kapama, koyu/açık zemin.
+- **Multi-Format Offline CAD & GIS Support:** Opens AutoCAD **DWG** (R2000–R2018), **DXF**, and **NetCAD (.NCZ)** files directly on the device.
+- **Crash-Safe LibreDWG 0.15 Engine:** Native `arm64-v8a` C engine runs in an isolated Android process (`:dwgworker`) with automatic safe-fallback extraction, keeping the app stable even on large or complex drawings.
+- **Single & Batch DXF Conversion:** Export DWG and NCZ drawings to R2000 / R2004 / R2010 / R2013 / R2018 ASCII DXF and share them directly from the app.
+- **Field Measurement Tools:** Vertex-snapping **Distance** and multi-point polygon **Area & Perimeter** calculation.
+- **Unicode & Turkish Text Search:** Search labels, parcel/lot numbers, or annotations with Turkish locale support and jump straight to the match, with accurate rendering for engineering symbols (`Ø`, `Φ`, `±`, `°`).
+- **Smooth 2D CAD Canvas:** Single-finger pan, two-finger pinch-zoom & free rotation, 90° rotate buttons, per-layer visibility toggles, and dark/light background themes.
 
-## İndirme ve Kurulum (Android 8.0+ / 64-bit `arm64-v8a`)
+## Download & Installation (Android 8.0+ / 64-bit `arm64-v8a`)
 
-1. Sağdaki **[Releases](../../releases)** bölümünden en güncel **`DwgCep-vX.X.X-arm64.apk`** dosyasını indirin.
-2. İndirilen APK dosyasına dokunup kurun (gerekirse *"Bilinmeyen kaynaklardan yüklemeye izin ver"* seçeneğini açın).
-3. Yeni sürüm güncellerken imza çakışması olmaması için önce eski sürümü kaldırıp yeni APK'yı kurun. Google Play Protect taraması uzun sürerse kurulum sırasında interneti 10 saniyeliğine kapatıp tekrar deneyebilirsiniz.
+1. Open the **[Releases](../../releases)** page and download the latest **`DwgCep-vX.X.X-arm64.apk`**.
+2. Tap the downloaded APK to install (enable *"Install unknown apps"* if prompted).
+3. When upgrading from an older build, uninstall the previous version first to avoid signing key conflicts. If Google Play Protect takes too long scanning the APK, temporarily toggling Airplane Mode during installation completes setup in seconds.
 
-## Kaynaktan Derleme
+## Building from Source
 
-Proje **GitHub Actions** ile otomatik derlenir. Yerel derleme için Android NDK ve JDK 17 gerekir:
+Builds are automated via **GitHub Actions** (`.github/workflows/build-apk.yml`). To build locally with Android NDK and JDK 17:
 
 ```bash
 chmod +x scripts/build_libredwg_arm64.sh
