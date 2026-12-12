@@ -10,11 +10,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack ZIP into repo
         run: |
+          ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Kok dizinde .zip dosyasi bulunamadi!"
+            exit 1
+          fi
+          echo "Acilan ZIP: $ZIP_FILE"
           rm -rf /tmp/upd && mkdir -p /tmp/upd
-          unzip -oq DwgCep-Android-Project.zip -d /tmp/upd
+          unzip -oq "$ZIP_FILE" -d /tmp/upd
           rm -rf /tmp/upd/.github /tmp/upd/LICENSE
           cp -r /tmp/upd/* .
-          rm -f DwgCep-Android-Project.zip
+          rm -f *.zip
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
