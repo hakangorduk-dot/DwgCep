@@ -1,0 +1,34 @@
+name: Repoyu Duzenle (Tek Seferlik)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Eski dosyalari temizle ve temiz klasor yapisini ac
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(ls -t *.zip | head -n 1)"
+          echo "Acilacak ZIP: $ZIP_FILE"
+          mkdir -p /tmp/clean_src
+          unzip -o "$ZIP_FILE" -d /tmp/clean_src
+          rm -rf /tmp/clean_src/.github
+
+          find . -maxdepth 1 ! -name '.' ! -name '..' ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          cp -a /tmp/clean_src/. .
+          chmod +x scripts/build_libredwg_arm64.sh
+          curl -fsSL "https://www.gnu.org/licenses/gpl-3.0.txt" -o LICENSE
+
+          git config user.name "hakangorduk-dot"
+          git config user.email "hakangorduk-dot@users.noreply.github.com"
+          git add -A
+          git reset -- .github || true
+          git commit -m "Temiz acik kaynak Android proje yapisi (v1.6.1)" || echo "Degisiklik yok"
+          git push
