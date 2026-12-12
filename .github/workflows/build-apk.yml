@@ -1,9 +1,15 @@
-name: Build DwgCep APK
+name: Build DwgCep APK (Android arm64)
 
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -12,12 +18,6 @@ jobs:
     steps:
       - name: Kodu Indir
         uses: actions/checkout@v4
-
-      - name: ZIP Paketini Ac
-        run: |
-          mkdir -p work
-          ZIP_FILE=$(ls *.zip | head -n 1)
-          unzip -o "$ZIP_FILE" -d work
 
       - name: Java 17 Kur
         uses: actions/setup-java@v5
@@ -30,10 +30,8 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: LibreDWG ve JNI Derle
-        working-directory: work
+      - name: LibreDWG 0.15 (arm64-v8a) ve JNI Derle
         run: |
-          sed -i 's/-D__ANDROID_API__=${API_LEVEL}/-Wno-error/g' scripts/build_libredwg_arm64.sh
           chmod +x scripts/build_libredwg_arm64.sh
           ./scripts/build_libredwg_arm64.sh
 
@@ -42,26 +40,38 @@ jobs:
           keytool -genkeypair -v -keystore "$RUNNER_TEMP/dwgcep.jks" -keyalg RSA -keysize 2048 -validity 10000 -alias dwgcep -storepass dwgcep123 -keypass dwgcep123 -dname "CN=DwgCep, OU=CAD, O=DwgCep, L=TR, S=TR, C=TR"
 
       - name: Release APK Derle
-        working-directory: work
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/dwgcep.jks
           KEYSTORE_PASSWORD: dwgcep123
           KEY_ALIAS: dwgcep
           KEY_PASSWORD: dwgcep123
         run: |
-          sed -i "s/DXF'e/DXF formatına/g" app/src/main/res/values/strings.xml
-          python3 -c '
-          p = "app/src/main/java/com/dwgcep/app/DxfParser.kt"
-          s = open(p).read()
-          s = s.replace(chr(92) + "P", chr(92)*2 + "P")
-          s = s.replace("Regex(\"" + chr(92)*2 + "[A-Za-z][^;]*;\")", "Regex(\"" + chr(92)*4 + "[A-Za-z][^;]*;\")")
-          open(p, "w").write(s)
-          '
           gradle assembleRelease --no-daemon
 
-      - name: APK Yayinla
+      - name: Surum Adini Hazirla
+        id: ver
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/app-release.apk "DwgCep-v${VER}-arm64.apk"
+
+      - name: APK Artifact Yukle
         uses: actions/upload-artifact@v4
         with:
-          name: DwgCep-GalaxyS20-arm64-APK
-          path: work/app/build/outputs/apk/release/app-release.apk
+          name: DwgCep-v${{ steps.ver.outputs.version }}-arm64-APK
+          path: DwgCep-v${{ steps.ver.outputs.version }}-arm64.apk
           retention-days: 30
+
+      - name: GitHub Release Yayinla
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          APK="DwgCep-${TAG}-arm64.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "DwgCep ${TAG} (Android arm64)" \
+              --notes "Tamamen çevrimdışı DWG, DXF ve NetCAD NCZ görüntüleyici ve DXF dönüştürücü (Android 8.0+ 64-bit / arm64-v8a)."
+          fi
