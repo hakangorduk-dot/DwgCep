@@ -2,6 +2,29 @@
 
 **Lightweight, 100% offline Android CAD, GIS & 3D BIM viewer and DXF converter** — supporting **AutoCAD DWG**, **DXF**, **NetCAD (.NCZ)**, and **3D BIM (.IFC)** files with zero cloud uploads, zero ads, and hardware-accelerated **OpenGL ES 2.0** rendering.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/ifc-apartment-3d.jpg" width="210" alt="3D IFC Apartment Viewer" /><br />
+      <sub><b>3D IFC BIM Model</b></sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/ifc-apartment-section-cut.jpg" width="210" alt="Live GPU Z-Section Cut and Element Inspection" /><br />
+      <sub><b>Live GPU Section Cut &amp; Inspect</b></sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/ifc-villa-structural.jpg" width="210" alt="Structural Only Filter" /><br />
+      <sub><b>Structural-Only Filter</b></sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/ifc-steel-hangar-section.jpg" width="210" alt="Steel Hangar Z-Cut" /><br />
+      <sub><b>Steel Hangar Z-Section Cut</b></sub>
+    </td>
+  </tr>
+</table>
+
 ## Supported Formats
 
 | Format | Capabilities | Engine |
@@ -40,3 +63,8 @@ Download the latest signed Android APK (`arm64-v8a`, Android 8.0+) from the **[R
 chmod +x scripts/build_libredwg_arm64.sh
 ./scripts/build_libredwg_arm64.sh
 ./gradlew assembleRelease
+```
+
+## License
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for details.
