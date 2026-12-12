@@ -434,7 +434,33 @@
             android:paddingVertical="6dp">
 
             <Button
+                android:id="@+id/btnRecent"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Geçmiş"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSnapshot"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="PNG/PDF"
+                android:textSize="12sp" />
+
+            <Button
                 android:id="@+id/btnExportDxf"
+                android:layout_marginStart="6dp"
                 style="@style/Widget.Material3.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
@@ -495,6 +521,19 @@
                 android:minWidth="0dp"
                 android:paddingHorizontal="10dp"
                 android:text="@string/btn_measure"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnCoord"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Koordinat"
                 android:textSize="12sp" />
 
             <Button

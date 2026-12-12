@@ -19,7 +19,8 @@ import kotlin.math.sin
 enum class ToolMode {
     NONE,
     DISTANCE,
-    AREA
+    AREA,
+    COORD
 }
 
 class CadCanvasView @JvmOverloads constructor(
@@ -49,12 +50,14 @@ class CadCanvasView @JvmOverloads constructor(
             when (value) {
                 ToolMode.DISTANCE -> onHudChanged?.invoke("Mesafe açık — 2 noktaya dokunun (köşeye yakalar)", false)
                 ToolMode.AREA -> onHudChanged?.invoke("Alan açık — köşelere dokunun (en az 3 nokta)", false)
+                ToolMode.COORD -> onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
                 ToolMode.NONE -> onHudChanged?.invoke(null, false)
             }
             invalidate()
         }
 
     var onHudChanged: ((String?, Boolean) -> Unit)? = null
+    var onCoordinatePicked: ((Double, Double) -> Unit)? = null
 
     private var scale = 1.0
     private var offsetX = 0.0
@@ -135,6 +138,11 @@ class CadCanvasView @JvmOverloads constructor(
         when (toolMode) {
             ToolMode.DISTANCE -> onHudChanged?.invoke("Mesafe açık — 2 noktaya dokunun", false)
             ToolMode.AREA -> onHudChanged?.invoke("Alan açık — köşelere dokunun (en az 3 nokta)", false)
+            ToolMode.COORD -> {
+                highlightPoint = null
+                highlightLabel = null
+                onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
+            }
             ToolMode.NONE -> onHudChanged?.invoke(null, false)
         }
         invalidate()
@@ -580,6 +588,15 @@ class CadCanvasView @JvmOverloads constructor(
                         ToolMode.AREA -> {
                             areaPoints.add(pt)
                             updateAreaHud()
+                        }
+                        ToolMode.COORD -> {
+                            highlightPoint = pt
+                            highlightLabel = String.format(java.util.Locale.US, "X:%.3f Y:%.3f", pt.x, pt.y)
+                            onHudChanged?.invoke(
+                                String.format(java.util.Locale.US, "X: %.3f  |  Y: %.3f", pt.x, pt.y),
+                                true
+                            )
+                            onCoordinatePicked?.invoke(pt.x, pt.y)
                         }
                         ToolMode.NONE -> Unit
                     }

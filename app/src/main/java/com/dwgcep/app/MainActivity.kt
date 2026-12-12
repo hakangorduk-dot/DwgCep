@@ -1,8 +1,20 @@
 package com.dwgcep.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.provider.OpenableColumns
 import android.view.View
 import android.widget.Button
@@ -23,6 +35,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvProgressText: TextView
     private lateinit var btnMeasure: Button
     private lateinit var btnArea: Button
+    private lateinit var btnCoord: Button
     private lateinit var ifcHudBar: LinearLayout
     private lateinit var ifcClipBar: LinearLayout
     private lateinit var tvClipLabel: TextView
@@ -132,6 +147,7 @@ class MainActivity : AppCompatActivity() {
         tvProgressText = findViewById(R.id.tvProgressText)
         btnMeasure = findViewById(R.id.btnMeasure)
         btnArea = findViewById(R.id.btnArea)
+        btnCoord = findViewById(R.id.btnCoord)
         ifcHudBar = findViewById(R.id.ifcHudBar)
         ifcClipBar = findViewById(R.id.ifcClipBar)
         tvClipLabel = findViewById(R.id.tvClipLabel)
@@ -237,6 +253,26 @@ class MainActivity : AppCompatActivity() {
             openSingleLauncher.launch(arrayOf("*/*"))
         }
 
+        findViewById<Button>(R.id.btnRecent).setOnClickListener {
+            showRecentFilesDialog()
+        }
+
+        findViewById<Button>(R.id.btnSnapshot).setOnClickListener {
+            showSnapshotExportDialog()
+        }
+
+        tvEmptyHint.setOnClickListener {
+            if (loadRecentFiles().isNotEmpty()) showRecentFilesDialog()
+            else openSingleLauncher.launch(arrayOf("*/*"))
+        }
+
+        cadCanvas.onCoordinatePicked = { x, y ->
+            val coordStr = String.format(Locale.US, "X=%.3f, Y=%.3f", x, y)
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Koordinat", coordStr))
+            Toast.makeText(this, "Panoya kopyalandı: $coordStr", Toast.LENGTH_SHORT).show()
+        }
+
         findViewById<Button>(R.id.btnBatch).setOnClickListener {
             chooseDxfVersionThen {
                 openBatchFilesLauncher.launch(arrayOf("*/*"))
@@ -275,6 +311,15 @@ class MainActivity : AppCompatActivity() {
             setActiveTool(next)
         }
 
+        btnCoord.setOnClickListener {
+            if (ifc3dView.visibility == View.VISIBLE) {
+                Toast.makeText(this, "Koordinat aracı 2D DWG/DXF/NCZ içindir", Toast.LENGTH_SHORT).show()
+            } else {
+                val next = if (cadCanvas.toolMode == ToolMode.COORD) ToolMode.NONE else ToolMode.COORD
+                setActiveTool(next)
+            }
+        }
+
         findViewById<Button>(R.id.btnFit).setOnClickListener {
             if (ifc3dView.visibility == View.VISIBLE) ifc3dView.fitToModel() else cadCanvas.fitToScreen()
         }
@@ -302,6 +347,7 @@ class MainActivity : AppCompatActivity() {
         cadCanvas.toolMode = mode
         btnMeasure.text = if (mode == ToolMode.DISTANCE) "Mesafe ✓" else getString(R.string.btn_measure)
         btnArea.text = if (mode == ToolMode.AREA) "Alan ✓" else getString(R.string.btn_area)
+        btnCoord.text = if (mode == ToolMode.COORD) "Koordinat ✓" else "Koordinat"
     }
 
     private fun showTextSearchDialog() {
@@ -426,6 +472,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        saveRecentFile(displayName, uri.toString())
         currentBaseName = displayName.substringBeforeLast('.', displayName)
         tvFileName.text = displayName
 
@@ -484,7 +535,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v1.9)")
+                        .setTitle("IFC Açılamadı (v2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -504,7 +555,7 @@ class MainActivity : AppCompatActivity() {
                 ifc3dView.measureMode = false
                 btnMeasure.text = getString(R.string.btn_measure)
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v1.9 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v2.0 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -527,7 +578,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v1.9)")
+                        .setTitle("NCZ Açılamadı (v2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -538,7 +589,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v1.9 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                tvStatus.text = "v2.0 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
                 return@launch
             }
 
@@ -566,7 +617,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v1.9)")
+                        .setTitle("DWG Açılamadı (v2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -626,10 +677,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v1.9 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v2.0 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v1.9)")
+                    .setTitle("0 Nesne Algılandı (v2.0)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -1002,5 +1053,179 @@ class MainActivity : AppCompatActivity() {
             .setMessage(sb.toString().trim())
             .setPositiveButton("Kapat", null)
             .show()
+    }
+
+    private fun loadRecentFiles(): List<Pair<String, String>> {
+        val raw = getSharedPreferences("dwgcep_prefs", MODE_PRIVATE).getString("recent_files", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val tab = line.indexOf('\t')
+            if (tab > 0 && tab + 1 < line.length) Pair(line.substring(0, tab), line.substring(tab + 1)) else null
+        }
+    }
+
+    private fun saveRecentFile(name: String, uriStr: String) {
+        val cleanName = name.replace('\t', ' ').replace('\n', ' ')
+        val list = ArrayList<Pair<String, String>>()
+        list.add(Pair(cleanName, uriStr))
+        for (item in loadRecentFiles()) {
+            if (item.second != uriStr && list.size < 8) list.add(item)
+        }
+        val encoded = list.joinToString("\n") { "${it.first}\t${it.second}" }
+        getSharedPreferences("dwgcep_prefs", MODE_PRIVATE).edit().putString("recent_files", encoded).apply()
+    }
+
+    private fun showRecentFilesDialog() {
+        val recent = loadRecentFiles()
+        if (recent.isEmpty()) {
+            Toast.makeText(this, "Henüz açılmış dosya yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = recent.map { (nm, _) ->
+            val ext = nm.substringAfterLast('.', "").uppercase(Locale.ROOT)
+            "[$ext]  $nm"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Son Açılan Dosyalar")
+            .setItems(labels) { _, which ->
+                val targetUri = Uri.parse(recent[which].second)
+                handleIncomingUri(targetUri)
+            }
+            .setNeutralButton("Temizle") { _, _ ->
+                getSharedPreferences("dwgcep_prefs", MODE_PRIVATE).edit().remove("recent_files").apply()
+                Toast.makeText(this, "Geçmiş temizlendi", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showSnapshotExportDialog() {
+        val has3d = ifc3dView.visibility == View.VISIBLE && ifc3dView.document != null
+        val has2d = cadCanvas.visibility == View.VISIBLE && cadCanvas.document != null
+        if (!has3d && !has2d) {
+            Toast.makeText(this, "Önce bir çizim veya 3D IFC açın", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val options = arrayOf(
+            "PNG Görüntü Paylaş (WhatsApp / Mail)",
+            "PDF Pafta Paylaş (Başlıklı Çıktı)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Şantiye Çıktısı Al")
+            .setItems(options) { _, which ->
+                captureViewportAndShare(asPdf = (which == 1), is3d = has3d)
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    private fun captureViewportAndShare(asPdf: Boolean, is3d: Boolean) {
+        val targetView: View = if (is3d) ifc3dView else cadCanvas
+        val w = targetView.width
+        val h = targetView.height
+        if (w <= 0 || h <= 0) {
+            Toast.makeText(this, "Görüntü yakalanamadı", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showLoading(if (asPdf) "PDF pafta hazırlanıyor..." else "PNG görüntü hazırlanıyor...")
+        val rawBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (is3d) {
+            PixelCopy.request(
+                ifc3dView,
+                rawBmp,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        finalizeAndShareSnapshot(rawBmp, asPdf)
+                    } else {
+                        rawBmp.recycle()
+                        hideLoading()
+                        Toast.makeText(this, "3D ekran görüntüsü alınamadı", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                Handler(Looper.getMainLooper())
+            )
+        } else {
+            val canvas = Canvas(rawBmp)
+            cadCanvas.draw(canvas)
+            finalizeAndShareSnapshot(rawBmp, asPdf)
+        }
+    }
+
+    private fun finalizeAndShareSnapshot(rawBmp: Bitmap, asPdf: Boolean) {
+        val fileNameText = tvFileName.text?.toString() ?: currentBaseName
+        val statusText = tvStatus.text?.toString() ?: ""
+        val hudText = if (hudContainer.visibility == View.VISIBLE) tvMeasureInfo.text?.toString() ?: "" else ""
+        val elemText = if (ifcInfoBar.visibility == View.VISIBLE) {
+            "${tvIfcElemTitle.text} — ${tvIfcElemSub.text}"
+        } else ""
+        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", trLocale).format(Date())
+
+        lifecycleScope.launch {
+            val outFile = withContext(Dispatchers.IO) {
+                try {
+                    val footerH = (rawBmp.height * 0.11f).toInt().coerceIn(96, 180)
+                    val outBmp = Bitmap.createBitmap(rawBmp.width, rawBmp.height + footerH, Bitmap.Config.ARGB_8888)
+                    val cv = Canvas(outBmp)
+                    cv.drawBitmap(rawBmp, 0f, 0f, null)
+                    rawBmp.recycle()
+
+                    val bgPaint = Paint().apply { color = Color.parseColor("#161B22") }
+                    cv.drawRect(0f, rawBmp.height.toFloat(), outBmp.width.toFloat(), outBmp.height.toFloat(), bgPaint)
+                    val borderPaint = Paint().apply { color = Color.parseColor("#38BDF8"); strokeWidth = 3f }
+                    cv.drawLine(0f, rawBmp.height.toFloat(), outBmp.width.toFloat(), rawBmp.height.toFloat(), borderPaint)
+
+                    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE
+                        textSize = (footerH * 0.28f).coerceIn(22f, 38f)
+                        isFakeBoldText = true
+                    }
+                    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.parseColor("#CBD5E1")
+                        textSize = (footerH * 0.21f).coerceIn(16f, 28f)
+                    }
+                    val pad = 24f
+                    val y0 = rawBmp.height.toFloat()
+                    cv.drawText(fileNameText, pad, y0 + footerH * 0.34f, titlePaint)
+                    val line2 = listOf(hudText, elemText, statusText).firstOrNull { it.isNotBlank() } ?: "DwgCep"
+                    cv.drawText(line2, pad, y0 + footerH * 0.64f, subPaint)
+                    cv.drawText("DwgCep v2.0  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
+
+                    val cacheSub = File(cacheDir, "converted").apply { mkdirs() }
+                    val safeBase = currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val target = if (asPdf) File(cacheSub, "${safeBase}_pafta.pdf") else File(cacheSub, "${safeBase}_goruntu.png")
+
+                    if (asPdf) {
+                        val pdf = PdfDocument()
+                        val pageW = 1240
+                        val pageH = ((outBmp.height.toFloat() / outBmp.width.toFloat()) * pageW).toInt().coerceAtLeast(400)
+                        val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
+                        val page = pdf.startPage(pageInfo)
+                        page.canvas.drawBitmap(outBmp, null, Rect(0, 0, pageW, pageH), Paint(Paint.FILTER_BITMAP_FLAG))
+                        pdf.finishPage(page)
+                        FileOutputStream(target).use { pdf.writeTo(it) }
+                        pdf.close()
+                    } else {
+                        FileOutputStream(target).use { outBmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                    }
+                    outBmp.recycle()
+                    if (target.exists() && target.length() > 64L) target else null
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            hideLoading()
+            if (outFile == null) {
+                Toast.makeText(this@MainActivity, "Çıktı oluşturulamadı", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val uri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outFile)
+            val mime = if (asPdf) "application/pdf" else "image/png"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, if (asPdf) "PDF Pafta Paylaş" else "PNG Görüntü Paylaş"))
+        }
     }
 }
