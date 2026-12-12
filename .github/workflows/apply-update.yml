@@ -1,0 +1,23 @@
+name: Apply ZIP Update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack ZIP into repo
+        run: |
+          rm -rf /tmp/upd && mkdir -p /tmp/upd
+          unzip -oq DwgCep-Android-Project.zip -d /tmp/upd
+          rm -rf /tmp/upd/.github /tmp/upd/LICENSE
+          cp -r /tmp/upd/* .
+          rm -f DwgCep-Android-Project.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset -- .github
+          git commit -m "Release v1.7.0: 3D IFC BIM viewer"
+          git push
