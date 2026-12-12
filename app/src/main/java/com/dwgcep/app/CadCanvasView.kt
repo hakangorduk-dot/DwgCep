@@ -167,6 +167,12 @@ class CadCanvasView @JvmOverloads constructor(
                 }
                 invalidate()
             }
+            ToolMode.COORD -> {
+                highlightPoint = null
+                highlightLabel = null
+                onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
+                invalidate()
+            }
             ToolMode.NONE -> Unit
         }
     }

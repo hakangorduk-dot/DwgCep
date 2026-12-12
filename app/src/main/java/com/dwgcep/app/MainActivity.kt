@@ -1163,16 +1163,18 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val outFile = withContext(Dispatchers.IO) {
                 try {
-                    val footerH = (rawBmp.height * 0.11f).toInt().coerceIn(96, 180)
-                    val outBmp = Bitmap.createBitmap(rawBmp.width, rawBmp.height + footerH, Bitmap.Config.ARGB_8888)
+                    val rawW = rawBmp.width
+                    val rawH = rawBmp.height
+                    val footerH = (rawH * 0.11f).toInt().coerceIn(96, 180)
+                    val outBmp = Bitmap.createBitmap(rawW, rawH + footerH, Bitmap.Config.ARGB_8888)
                     val cv = Canvas(outBmp)
                     cv.drawBitmap(rawBmp, 0f, 0f, null)
                     rawBmp.recycle()
 
                     val bgPaint = Paint().apply { color = Color.parseColor("#161B22") }
-                    cv.drawRect(0f, rawBmp.height.toFloat(), outBmp.width.toFloat(), outBmp.height.toFloat(), bgPaint)
+                    cv.drawRect(0f, rawH.toFloat(), outBmp.width.toFloat(), outBmp.height.toFloat(), bgPaint)
                     val borderPaint = Paint().apply { color = Color.parseColor("#38BDF8"); strokeWidth = 3f }
-                    cv.drawLine(0f, rawBmp.height.toFloat(), outBmp.width.toFloat(), rawBmp.height.toFloat(), borderPaint)
+                    cv.drawLine(0f, rawH.toFloat(), outBmp.width.toFloat(), rawH.toFloat(), borderPaint)
 
                     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.WHITE
@@ -1184,7 +1186,7 @@ class MainActivity : AppCompatActivity() {
                         textSize = (footerH * 0.21f).coerceIn(16f, 28f)
                     }
                     val pad = 24f
-                    val y0 = rawBmp.height.toFloat()
+                    val y0 = rawH.toFloat()
                     cv.drawText(fileNameText, pad, y0 + footerH * 0.34f, titlePaint)
                     val line2 = listOf(hudText, elemText, statusText).firstOrNull { it.isNotBlank() } ?: "DwgCep"
                     cv.drawText(line2, pad, y0 + footerH * 0.64f, subPaint)
