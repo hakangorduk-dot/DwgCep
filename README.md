@@ -1,21 +1,38 @@
 # DwgCep
 
-Lightweight, 100% offline Android viewer and DXF converter for **AutoCAD DWG**, **DXF**, **NetCAD (.NCZ)**, and **3D BIM (.IFC)** files — powered by **LibreDWG 0.15** and hardware-accelerated **OpenGL ES 2.0**.
+**Lightweight, 100% offline Android CAD, GIS & 3D BIM viewer and DXF converter** — supporting **AutoCAD DWG**, **DXF**, **NetCAD (.NCZ)**, and **3D BIM (.IFC)** files with zero cloud uploads, zero ads, and hardware-accelerated **OpenGL ES 2.0** rendering.
 
-## Features
+## Supported Formats
 
-- **Offline AutoCAD DWG & DXF Viewer**: Opens DWG (R2000–R2018) and DXF drawings completely offline via an isolated Android worker process (`:dwgworker`) with direct C geometry extraction fallback.
-- **Native NetCAD (.NCZ) Support**: Pure-Kotlin memory-mapped parser for Turkish NetCAD `.NCZ` survey & zoning maps (v3–v5, ITRF96 / ED50 coordinates, Turkish CP1254 text) plus offline `.NCZ → .DXF` conversion.
-- **3D BIM (.IFC) Viewer (Enhanced in v2.0.0)**: Ultra-lightweight pure-Kotlin + OpenGL ES 2.0 3D viewer for IFC2x3 & IFC4 models (Tekla Structures, Revit, ArchiCAD, Allplan, IfcOpenShell):
-  - **Tekla & Revit Geometry Engine**: Ear-clipping triangulation for concave steel sections (`I`, `H`, `U`, `L`, `T`, `Z`, `C`, asymmetric I-girders) and L/U slabs, hollow RHS/SHS/CHS steel profiles, `IfcSweptDiskSolid` rebar & pipes, `IfcRelAggregates` assembly storey inheritance, and `IfcFaceOuterBound` plate filtering.
-  - **Interactive BIM Inspection**: Tap any 3D element to highlight and view its dimensions, material, profile, and `Pset` / Quantity attributes; search & fly directly to any element.
-  - **3-Axis Live GPU Section Cut (`X / Y / Z`), Hide/Isolate & 3D Measurement**: Real-time X/Y/Z fragment-shader slicing, tap-to-hide/isolate elements, 3D point-to-point distance & ΔZ clearance measurement, plus one-tap `3D / Plan / Front / Side` views, storey & **"Sadece Taşıyıcı" (Structural Only)** filter, and offline **3D `.IFC → .DXF` (`3DFACE`)** export.
-- **Field Measurement, Coordinates & Snapshots (New in v2.0.0)**: Vertex-snapping distance, polygon area, and 2D coordinate readout (with one-tap clipboard copy); one-tap **PNG & titled PDF snapshot** sharing for both 2D CAD and 3D OpenGL IFC views; and **Recent Files** quick history.
-- **Single & Batch DXF Conversion**: Convert individual or multiple `.DWG` / `.NCZ` files to DXF (R2000–R2018) directly on device.
+| Format | Capabilities | Engine |
+| :--- | :--- | :--- |
+| **AutoCAD `.DWG` (R2000–R2018)** | Offline viewing, single & batch `.DWG → .DXF` conversion, direct C fallback | LibreDWG 0.15 (isolated `:dwgworker` process) |
+| **AutoCAD `.DXF`** | Full 2D viewing, layer control, measurement, coordinate readout, Turkish text search | Pure Kotlin |
+| **NetCAD `.NCZ` (v3–v5)** | Memory-mapped survey & zoning maps (ITRF96 / ED50, CP1254 Turkish text) + `.NCZ → .DXF` export | Pure Kotlin (`MappedByteBuffer`) |
+| **BIM `.IFC` (IFC2x3 & IFC4)** | Interactive 3D OpenGL viewing, X/Y/Z live section cuts, BIM `Pset` inspection, 3D measurement & `.IFC → .DXF` export | Pure Kotlin + OpenGL ES 2.0 |
+
+## Key Features
+
+### 3D BIM (`.IFC`) Viewer
+- **Tekla Structures, Revit & ArchiCAD Ready**: Pure-Kotlin STEP parser with Ear-Clipping triangulation for concave steel profiles (`I`, `H`, `U`, `L`, `T`, `Z`, `C`, asymmetric I-girders) and L/U slabs, hollow steel sections (`RHS`/`SHS`/`CHS`), `IfcSweptDiskSolid` rebar & pipes, `IfcRelAggregates` assembly storey inheritance, and `IfcFaceOuterBound` plate filtering.
+- **3-Axis Live GPU Section Cut (`Z / X / Y`)**: Real-time horizontal, longitudinal, and transverse slicing directly in the OpenGL ES 2.0 fragment shader at 60 FPS.
+- **Tap-to-Inspect, Hide & Isolate**: Tap any column, beam, wall, or slab to highlight it, inspect its dimensions, material, profile, and `Pset` / Quantity attributes, or **Hide / Isolate** elements on the spot.
+- **3D Point-to-Point Measurement**: Measure 3D distance, horizontal distance, and vertical clearance (`ΔZ`) between any two 3D surfaces.
+- **Storey & Structural Filter**: Toggle individual storeys (`IfcBuildingStorey`) or categories, including a one-tap **"Sadece Taşıyıcı" (Structural Only)** mode, plus `3D / Plan / Front / Side` camera presets and Turkish STEP Unicode (`\X2\...\X0\`) element search with camera fly-to.
+
+### 2D CAD & GIS (`.DWG`, `.DXF`, `.NCZ`)
+- **Isolated Native Stability**: Runs LibreDWG inside a dedicated Android worker process (`:dwgworker`) so corrupt or complex R2018 drawings never crash the UI.
+- **Field Measurement & Coordinates**: Vertex-snapping **Distance**, **Polygon Area**, and **2D Coordinate Readout** (with one-tap clipboard copy).
+- **Turkish-Aware Search & Layer Control**: Search parcel numbers, axis labels, or annotations with auto-zoom and toggle any layer on/off.
+- **Single & Batch DXF Conversion**: Convert `.DWG`, `.NCZ`, or `.IFC` files to `.DXF` (R2000–R2018) completely offline.
+
+### Field Workflow
+- **One-Tap PNG & Titled PDF Export**: Capture any 2D drawing or 3D OpenGL IFC section cut (via `PixelCopy`) with an automatic title block (filename, timestamp, active measurement or element info) and share straight to WhatsApp or email.
+- **Recent Files History**: Reopen your last 8 drawings in one tap without browsing folders.
 
 ## Download
 
-Download the latest signed release APK (`arm64-v8a`, Android 8.0+) from the **[Releases](https://github.com/hakangorduk-dot/DwgCep/releases)** page.
+Download the latest signed Android APK (`arm64-v8a`, Android 8.0+) from the **[Releases](https://github.com/hakangorduk-dot/DwgCep/releases)** page.
 
 ## Build from Source
 
@@ -23,8 +40,3 @@ Download the latest signed release APK (`arm64-v8a`, Android 8.0+) from the **[R
 chmod +x scripts/build_libredwg_arm64.sh
 ./scripts/build_libredwg_arm64.sh
 ./gradlew assembleRelease
-```
-
-## License
-
-Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for details.
