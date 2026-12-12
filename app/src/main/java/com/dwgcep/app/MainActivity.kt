@@ -27,6 +27,7 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var cadCanvas: CadCanvasView
+    private lateinit var ifc3dView: Ifc3DView
     private lateinit var tvFileName: TextView
     private lateinit var tvStatus: TextView
     private lateinit var tvEmptyHint: TextView
@@ -107,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         cadCanvas = findViewById(R.id.cadCanvas)
+        ifc3dView = findViewById(R.id.ifc3dView)
         tvFileName = findViewById(R.id.tvFileName)
         tvStatus = findViewById(R.id.tvStatus)
         tvEmptyHint = findViewById(R.id.tvEmptyHint)
@@ -172,19 +174,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnFit).setOnClickListener {
-            cadCanvas.fitToScreen()
+            if (ifc3dView.visibility == View.VISIBLE) ifc3dView.fitToModel() else cadCanvas.fitToScreen()
         }
 
         findViewById<Button>(R.id.btnRotateLeft).setOnClickListener {
-            cadCanvas.rotateBy(-90.0)
+            if (ifc3dView.visibility == View.VISIBLE) ifc3dView.rotateYawBy(-90f) else cadCanvas.rotateBy(-90.0)
         }
 
         findViewById<Button>(R.id.btnRotateRight).setOnClickListener {
-            cadCanvas.rotateBy(90.0)
+            if (ifc3dView.visibility == View.VISIBLE) ifc3dView.rotateYawBy(90f) else cadCanvas.rotateBy(90.0)
         }
 
         findViewById<Button>(R.id.btnTheme).setOnClickListener {
-            cadCanvas.darkBackground = !cadCanvas.darkBackground
+            val nextDark = !cadCanvas.darkBackground
+            cadCanvas.darkBackground = nextDark
+            ifc3dView.darkBackground = nextDark
         }
 
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
@@ -199,6 +203,43 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTextSearchDialog() {
+        val ifcDoc = ifc3dView.document
+        if (ifc3dView.visibility == View.VISIBLE && ifcDoc != null) {
+            val input = EditText(this).apply {
+                hint = "Kat, kolon, kiriş veya eleman adı..."
+                setText(lastSearchQuery)
+                setSelection(text.length)
+                setPadding(48, 32, 48, 24)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("3D IFC Eleman Ara")
+                .setView(input)
+                .setPositiveButton("Ara") { _, _ ->
+                    val q = input.text.toString().trim()
+                    if (q.isNotEmpty()) {
+                        lastSearchQuery = q
+                        val ql = q.lowercase(trLocale)
+                        val found = ifcDoc.groups.filter {
+                            it.name.lowercase(trLocale).contains(ql) ||
+                                it.categoryLabel.lowercase(trLocale).contains(ql) ||
+                                it.storey.lowercase(trLocale).contains(ql)
+                        }.distinctBy { "${it.name}|${it.storey}" }
+                        if (found.isEmpty()) {
+                            Toast.makeText(this, "\"$q\" bulunamadı", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val items = found.take(60).map { "${it.name}  [${it.categoryLabel} • ${it.storey}]" }.toTypedArray()
+                            AlertDialog.Builder(this)
+                                .setTitle("\"$q\" — ${found.size} eleman")
+                                .setItems(items, null)
+                                .setPositiveButton("Kapat", null)
+                                .show()
+                        }
+                    }
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+            return
+        }
         val doc = cadCanvas.document
         if (doc == null) {
             Toast.makeText(this, "Önce bir çizim açın", Toast.LENGTH_SHORT).show()
@@ -266,11 +307,11 @@ class MainActivity : AppCompatActivity() {
     private fun handleIncomingUri(uri: Uri) {
         val displayName = getDisplayName(uri) ?: "cizim.dwg"
         val lower = displayName.lowercase(Locale.ROOT)
-        if (!lower.endsWith(".dwg") && !lower.endsWith(".dxf") && !lower.endsWith(".ncz")) {
+        if (!lower.endsWith(".dwg") && !lower.endsWith(".dxf") && !lower.endsWith(".ncz") && !lower.endsWith(".ifc")) {
             val ext = displayName.substringAfterLast('.', "")
             Toast.makeText(
                 this,
-                "Sadece .dwg, .dxf veya .ncz açılabilir (seçilen: .$ext)",
+                "Sadece .dwg, .dxf, .ncz veya .ifc açılabilir (seçilen: .$ext)",
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -282,13 +323,16 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             // Release previous drawing from RAM before loading a large new file
             cadCanvas.document = null
+            ifc3dView.document = null
+            ifc3dView.visibility = View.GONE
+            cadCanvas.visibility = View.VISIBLE
             System.gc()
 
             showLoading("Dosya hazırlanıyor...")
             val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
             withContext(Dispatchers.IO) { cleanOldCache(cacheDir) }
 
-            val ext = when { lower.endsWith(".dxf") -> "dxf"; lower.endsWith(".ncz") -> "ncz"; else -> "dwg" }
+            val ext = when { lower.endsWith(".dxf") -> "dxf"; lower.endsWith(".ncz") -> "ncz"; lower.endsWith(".ifc") -> "ifc"; else -> "dwg" }
             val inputFile = File(cacheDir, "in_current.$ext")
 
             val copied = withContext(Dispatchers.IO) {
@@ -305,6 +349,40 @@ class MainActivity : AppCompatActivity() {
             if (!copied) {
                 hideLoading()
                 Toast.makeText(this@MainActivity, "Dosya okunamadı", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            if (lower.endsWith(".ifc")) {
+                currentSourceDwgFile = null
+                currentDxfFile = null
+                val sizeMb = inputFile.length() / (1024.0 * 1024.0)
+                showLoading(String.format("3D IFC modeli okunuyor (%.2f MB)...", sizeMb))
+                val ifcOutcome = withContext(Dispatchers.IO) {
+                    try {
+                        Pair(IfcParser.parse(inputFile), null as String?)
+                    } catch (_: OutOfMemoryError) {
+                        System.gc()
+                        Pair(null, "IFC dosyası telefon belleği için çok büyük")
+                    } catch (t: Throwable) {
+                        Pair(null, "IFC okunamadı: ${t.message ?: "Bilinmeyen hata"}")
+                    }
+                }
+                hideLoading()
+                val ifcDoc = ifcOutcome.first
+                if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("IFC Açılamadı (v1.7)")
+                        .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                    return@launch
+                }
+                setActiveTool(ToolMode.NONE)
+                tvEmptyHint.visibility = View.GONE
+                cadCanvas.visibility = View.GONE
+                ifc3dView.visibility = View.VISIBLE
+                ifc3dView.document = ifcDoc
+                tvStatus.text = "v1.7 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -327,7 +405,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v1.6.1)")
+                        .setTitle("NCZ Açılamadı (v1.7)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -338,7 +416,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v1.6.1 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                tvStatus.text = "v1.7 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
                 return@launch
             }
 
@@ -366,7 +444,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v1.6.1)")
+                        .setTitle("DWG Açılamadı (v1.7)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -426,10 +504,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v1.6.1 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v1.7 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v1.6.1)")
+                    .setTitle("0 Nesne Algılandı (v1.7)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -447,6 +525,28 @@ class MainActivity : AppCompatActivity() {
     private fun exportCurrentAsDxf() {
         val dwgFile = currentSourceDwgFile
         val dxfFile = currentDxfFile
+        val activeIfc = ifc3dView.document
+        if ((dxfFile == null || !dxfFile.exists()) && ifc3dView.visibility == View.VISIBLE && activeIfc != null) {
+            lifecycleScope.launch {
+                showLoading("3D IFC → DXF hazırlanıyor...")
+                val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+                val outDxf = File(cacheDir, "${currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")}_ifc.dxf")
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        IfcParser.writeDxf(activeIfc, outDxf)
+                        outDxf.exists() && outDxf.length() > 64L
+                    } catch (_: Throwable) { false }
+                }
+                hideLoading()
+                if (ok) {
+                    currentDxfFile = outDxf
+                    saveDxfLauncher.launch("${currentBaseName}.dxf")
+                } else {
+                    Toast.makeText(this@MainActivity, "IFC → DXF dönüştürülemedi", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         val activeDoc = cadCanvas.document
         if ((dxfFile == null || !dxfFile.exists()) && activeDoc != null) {
             lifecycleScope.launch {
@@ -499,8 +599,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ifc3dView.onResume()
+    }
+
+    override fun onPause() {
+        ifc3dView.onPause()
+        super.onPause()
+    }
+
     private fun shareCurrentDxf() {
         val dxfFile = currentDxfFile
+        val activeIfc = ifc3dView.document
+        if ((dxfFile == null || !dxfFile.exists()) && ifc3dView.visibility == View.VISIBLE && activeIfc != null) {
+            lifecycleScope.launch {
+                showLoading("3D IFC → DXF paylaşım için hazırlanıyor...")
+                val cacheDir = File(cacheDir, "converted").apply { mkdirs() }
+                val outDxf = File(cacheDir, "${currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")}_ifc.dxf")
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        IfcParser.writeDxf(activeIfc, outDxf)
+                        outDxf.exists() && outDxf.length() > 64L
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                hideLoading()
+                if (ok) {
+                    currentDxfFile = outDxf
+                    shareCurrentDxf()
+                } else {
+                    Toast.makeText(this@MainActivity, "Paylaşım için DXF oluşturulamadı", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         val activeDoc = cadCanvas.document
         if ((dxfFile == null || !dxfFile.exists()) && activeDoc != null) {
             lifecycleScope.launch {
@@ -624,6 +758,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showLayersDialog() {
+        val ifcDoc = ifc3dView.document
+        if (ifc3dView.visibility == View.VISIBLE && ifcDoc != null) {
+            val allItems = ArrayList<IfcFilterItem>()
+            allItems.addAll(ifcDoc.categories.values)
+            allItems.addAll(ifcDoc.storeys.values)
+            val catCount = ifcDoc.categories.size
+            val labels = allItems.mapIndexed { idx, it ->
+                val tag = if (idx < catCount) "Eleman" else "Kat"
+                "[$tag] ${it.label} (${it.count})"
+            }.toTypedArray()
+            val checked = allItems.map { it.visible }.toBooleanArray()
+            AlertDialog.Builder(this)
+                .setTitle("3D IFC Kat & Eleman Filtresi")
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    allItems[which].visible = isChecked
+                    ifc3dView.refreshFilters()
+                }
+                .setNeutralButton("Tümünü Aç") { _, _ ->
+                    allItems.forEach { it.visible = true }
+                    ifc3dView.refreshFilters()
+                }
+                .setNegativeButton("Sadece Taşıyıcı") { _, _ ->
+                    ifcDoc.storeys.values.forEach { it.visible = true }
+                    val structTypes = setOf("IFCCOLUMN", "IFCBEAM", "IFCSLAB", "IFCFOOTING", "IFCPILE", "IFCMEMBER", "IFCPLATE")
+                    ifcDoc.categories.values.forEach { it.visible = it.key in structTypes }
+                    ifc3dView.refreshFilters()
+                }
+                .setPositiveButton("Kapat", null)
+                .show()
+            return
+        }
         val doc = cadCanvas.document
         if (doc == null || doc.layers.isEmpty()) {
             Toast.makeText(this, "Açık çizim yok", Toast.LENGTH_SHORT).show()

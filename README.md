@@ -1,27 +1,31 @@
-# DwgCep — Offline DWG, DXF & NetCAD NCZ Viewer for Android
+# DwgCep
 
-**DwgCep** is a lightweight, fully offline, ad-free open-source Android app for viewing **AutoCAD DWG**, **DXF**, and **NetCAD (.NCZ)** drawings and converting them to **DXF** directly on your device — no cloud uploads, subscriptions, or internet connection required.
+Lightweight, 100% offline Android viewer and DXF converter for **AutoCAD DWG**, **DXF**, **NetCAD (.NCZ)**, and **3D BIM (.IFC)** files — powered by **LibreDWG 0.15** and hardware-accelerated **OpenGL ES 2.0**.
 
 ## Features
 
-- **Multi-Format Offline CAD & GIS Support:** Opens AutoCAD **DWG** (R2000–R2018), **DXF**, and **NetCAD (.NCZ)** files directly on the device.
-- **Crash-Safe LibreDWG 0.15 Engine:** Native `arm64-v8a` C engine runs in an isolated Android process (`:dwgworker`) with automatic safe-fallback extraction, keeping the app stable even on large or complex drawings.
-- **Single & Batch DXF Conversion:** Export DWG and NCZ drawings to R2000 / R2004 / R2010 / R2013 / R2018 ASCII DXF and share them directly from the app.
-- **Field Measurement Tools:** Vertex-snapping **Distance** and multi-point polygon **Area & Perimeter** calculation.
-- **Unicode & Turkish Text Search:** Search labels, parcel/lot numbers, or annotations with Turkish locale support and jump straight to the match, with accurate rendering for engineering symbols (`Ø`, `Φ`, `±`, `°`).
-- **Smooth 2D CAD Canvas:** Single-finger pan, two-finger pinch-zoom & free rotation, 90° rotate buttons, per-layer visibility toggles, and dark/light background themes.
+- **Offline AutoCAD DWG & DXF Viewer**: Opens DWG (R2000–R2018) and DXF drawings completely offline via an isolated Android worker process (`:dwgworker`) with direct C geometry extraction fallback.
+- **Native NetCAD (.NCZ) Support**: Pure-Kotlin memory-mapped parser for Turkish NetCAD `.NCZ` survey & zoning maps (v3–v5, ITRF96 / ED50 coordinates, Turkish CP1254 text) plus offline `.NCZ → .DXF` conversion.
+- **3D BIM (.IFC) Viewer (New in v1.7.0)**: Hardware-accelerated OpenGL ES 2.0 3D viewer for IFC2x3 & IFC4 models (Revit, Tekla Structures, ArchiCAD, Allplan, IfcOpenShell):
+  - Single-finger 3D orbit, two-finger pinch-zoom & pan, 90° rotate, fit-to-model, dark/light theme.
+  - Storey (`IfcBuildingStorey`) & element category filter with a one-tap **"Sadece Taşıyıcı" (Structural Only)** mode.
+  - Element search with full Turkish STEP Unicode (`\X2\...\X0\`) decoding.
+  - Offline **3D `.IFC → .DXF` (`3DFACE`)** export & share.
+- **Field Measurement & Search**: Vertex-snapping distance and polygon area measurement, layer visibility toggles, and Turkish-aware text search with auto-zoom.
+- **Single & Batch DXF Conversion**: Convert individual or multiple `.DWG` / `.NCZ` files to DXF (R2000–R2018) directly on device.
 
-## Download & Installation (Android 8.0+ / 64-bit `arm64-v8a`)
+## Download
 
-1. Open the **[Releases](../../releases)** page and download the latest **`DwgCep-vX.X.X-arm64.apk`**.
-2. Tap the downloaded APK to install (enable *"Install unknown apps"* if prompted).
-3. When upgrading from an older build, uninstall the previous version first to avoid signing key conflicts. If Google Play Protect takes too long scanning the APK, temporarily toggling Airplane Mode during installation completes setup in seconds.
+Download the latest signed release APK (`arm64-v8a`, Android 8.0+) from the **[Releases](https://github.com/hakangorduk-dot/DwgCep/releases)** page.
 
-## Building from Source
-
-Builds are automated via **GitHub Actions** (`.github/workflows/build-apk.yml`). To build locally with Android NDK and JDK 17:
+## Build from Source
 
 ```bash
 chmod +x scripts/build_libredwg_arm64.sh
 ./scripts/build_libredwg_arm64.sh
 ./gradlew assembleRelease
+```
+
+## License
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for details.

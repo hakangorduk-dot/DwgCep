@@ -81,6 +81,12 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <com.dwgcep.app.Ifc3DView
+            android:id="@+id/ifc3dView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/tvEmptyHint"
             android:layout_width="wrap_content"
