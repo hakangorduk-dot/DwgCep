@@ -70,7 +70,7 @@ class Ifc3DView @JvmOverloads constructor(
 
     init {
         setEGLContextClientVersion(2)
-        setEGLConfigChooser(8, 8, 8, 8, 24, 0)
+        setEGLConfigChooser(true)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
     }

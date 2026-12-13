@@ -13,8 +13,8 @@ android {
         applicationId = "com.dwgcep.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.0.0"
+        versionCode = 13
+        versionName = "2.0.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -30,6 +30,8 @@ android {
                 keyAlias = System.getenv("KEY_ALIAS") ?: "dwgcep"
                 keyPassword = System.getenv("KEY_PASSWORD") ?: "dwgcep123"
             }
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
@@ -64,7 +66,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
         }
     }
 }

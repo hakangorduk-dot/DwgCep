@@ -460,16 +460,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingUri(uri: Uri) {
-        val displayName = getDisplayName(uri) ?: "cizim.dwg"
-        val lower = displayName.lowercase(Locale.ROOT)
+        var displayName = getDisplayName(uri) ?: "cizim"
+        var lower = displayName.lowercase(Locale.ROOT)
         if (!lower.endsWith(".dwg") && !lower.endsWith(".dxf") && !lower.endsWith(".ncz") && !lower.endsWith(".ifc")) {
-            val ext = displayName.substringAfterLast('.', "")
-            Toast.makeText(
-                this,
-                "Sadece .dwg, .dxf, .ncz veya .ifc açılabilir (seçilen: .$ext)",
-                Toast.LENGTH_LONG
-            ).show()
-            return
+            val sniffedExt = sniffFormatFromUri(uri)
+            if (sniffedExt != null) {
+                displayName = "$displayName.$sniffedExt"
+                lower = displayName.lowercase(Locale.ROOT)
+            } else {
+                val ext = displayName.substringAfterLast('.', "")
+                Toast.makeText(
+                    this,
+                    "Sadece .dwg, .dxf, .ncz veya .ifc açılabilir (seçilen: .$ext)",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
         }
 
         try {
@@ -484,6 +490,7 @@ class MainActivity : AppCompatActivity() {
             // Release previous drawing from RAM before loading a large new file
             cadCanvas.document = null
             ifc3dView.document = null
+            if (ifc3dView.visibility == View.VISIBLE) runCatching { ifc3dView.onPause() }
             ifc3dView.visibility = View.GONE
             ifcHudBar.visibility = View.GONE
             ifcClipBar.visibility = View.GONE
@@ -535,7 +542,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v2.0)")
+                        .setTitle("IFC Açılamadı (v2.0.1)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -545,6 +552,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.visibility = View.GONE
                 ifc3dView.visibility = View.VISIBLE
+                runCatching { ifc3dView.onResume() }
                 ifcHudBar.visibility = View.VISIBLE
                 ifcClipBar.visibility = View.GONE
                 btnIfcShowAll.visibility = View.GONE
@@ -555,7 +563,7 @@ class MainActivity : AppCompatActivity() {
                 ifc3dView.measureMode = false
                 btnMeasure.text = getString(R.string.btn_measure)
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v2.0 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v2.0.1 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -578,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v2.0)")
+                        .setTitle("NCZ Açılamadı (v2.0.1)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -589,7 +597,7 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v2.0 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                tvStatus.text = "v2.0.1 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
                 return@launch
             }
 
@@ -617,7 +625,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v2.0)")
+                        .setTitle("DWG Açılamadı (v2.0.1)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -677,10 +685,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v2.0 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v2.0.1 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v2.0)")
+                    .setTitle("0 Nesne Algılandı (v2.0.1)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -774,11 +782,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        ifc3dView.onResume()
+        if (ifc3dView.visibility == View.VISIBLE) {
+            runCatching { ifc3dView.onResume() }
+        }
     }
 
     override fun onPause() {
-        ifc3dView.onPause()
+        if (ifc3dView.visibility == View.VISIBLE) {
+            runCatching { ifc3dView.onPause() }
+        }
         super.onPause()
     }
 
@@ -1055,6 +1067,24 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun sniffFormatFromUri(uri: Uri): String? {
+        return try {
+            val buf = ByteArray(512)
+            val n = contentResolver.openInputStream(uri)?.use { it.read(buf) } ?: 0
+            if (n <= 4) return null
+            val ascii = String(buf, 0, n, Charsets.ISO_8859_1)
+            when {
+                ascii.startsWith("AC10") -> "dwg"
+                ascii.contains("ISO-10303-21") || ascii.contains("FILE_SCHEMA") -> "ifc"
+                ascii.contains("SECTION") && (ascii.contains("HEADER") || ascii.contains("ENTITIES")) -> "dxf"
+                ascii.contains("NCZ") || ascii.contains("NETCAD") -> "ncz"
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun loadRecentFiles(): List<Pair<String, String>> {
         val raw = getSharedPreferences("dwgcep_prefs", MODE_PRIVATE).getString("recent_files", "") ?: ""
         if (raw.isBlank()) return emptyList()
@@ -1190,7 +1220,7 @@ class MainActivity : AppCompatActivity() {
                     cv.drawText(fileNameText, pad, y0 + footerH * 0.34f, titlePaint)
                     val line2 = listOf(hudText, elemText, statusText).firstOrNull { it.isNotBlank() } ?: "DwgCep"
                     cv.drawText(line2, pad, y0 + footerH * 0.64f, subPaint)
-                    cv.drawText("DwgCep v2.0  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
+                    cv.drawText("DwgCep v2.0.1  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
 
                     val cacheSub = File(cacheDir, "converted").apply { mkdirs() }
                     val safeBase = currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")

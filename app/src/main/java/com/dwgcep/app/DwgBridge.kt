@@ -152,16 +152,43 @@ object DwgBridge {
 
         if (!bound) {
             replyThread.quitSafely()
-            return DwgConvertResult(false, "", "", 0L, 0, false, "Arka plan donusturucu baslatilamadi")
+            return convertInProcessFallback(inputPath, outputPath, targetVersion, mode)
         }
 
-        val completed = latch.await(75, TimeUnit.SECONDS)
+        val completed = latch.await(25, TimeUnit.SECONDS)
         runCatching { appCtx.unbindService(conn) }
         replyThread.quitSafely()
 
         if (!completed) {
-            return DwgConvertResult(false, "", "", 0L, 0, false, "Donusum zaman asimina ugradi (75 sn)")
+            // Some MIUI/EMUI ROMs freeze secondary :dwgworker processes; fall back safely in-process
+            return convertInProcessFallback(inputPath, outputPath, targetVersion, mode)
         }
         return resultRef.get() ?: DwgConvertResult(false, "", "", 0L, 0, false, "Bilinmeyen hata")
+    }
+
+    private fun convertInProcessFallback(
+        inputPath: String,
+        outputPath: String,
+        targetVersion: Int,
+        mode: Int
+    ): DwgConvertResult {
+        val ref = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        Thread(
+            null,
+            {
+                val raw = try {
+                    callNativeInWorker(inputPath, outputPath, targetVersion, mode)
+                } catch (t: Throwable) {
+                    "ERR|-97|${t.message ?: "Yerel motor hatasi"}"
+                }
+                ref.set(raw)
+                latch.countDown()
+            },
+            "DwgFallbackThread",
+            8L * 1024L * 1024L
+        ).start()
+        latch.await(60, TimeUnit.SECONDS)
+        return parseRawResult(ref.get() ?: "ERR|-96|Donusum zaman asimi")
     }
 }
