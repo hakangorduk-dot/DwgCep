@@ -17,6 +17,10 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.provider.OpenableColumns
 import android.view.View
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.ArrayAdapter
+import android.widget.ListView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -55,6 +59,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMeasure: Button
     private lateinit var btnArea: Button
     private lateinit var btnCoord: Button
+    private lateinit var btnInspect: Button
+    private lateinit var btnPointNames: Button
+    private lateinit var cadInspectCard: LinearLayout
+    private lateinit var tvCadInspectLayer: TextView
+    private lateinit var tvCadInspectDetail: TextView
+    private var inspectedLayerName: String? = null
     private lateinit var ifcHudBar: LinearLayout
     private lateinit var ifcClipBar: LinearLayout
     private lateinit var tvClipLabel: TextView
@@ -148,6 +158,11 @@ class MainActivity : AppCompatActivity() {
         btnMeasure = findViewById(R.id.btnMeasure)
         btnArea = findViewById(R.id.btnArea)
         btnCoord = findViewById(R.id.btnCoord)
+        btnInspect = findViewById(R.id.btnInspect)
+        btnPointNames = findViewById(R.id.btnPointNames)
+        cadInspectCard = findViewById(R.id.cadInspectCard)
+        tvCadInspectLayer = findViewById(R.id.tvCadInspectLayer)
+        tvCadInspectDetail = findViewById(R.id.tvCadInspectDetail)
         ifcHudBar = findViewById(R.id.ifcHudBar)
         ifcClipBar = findViewById(R.id.ifcClipBar)
         tvClipLabel = findViewById(R.id.tvClipLabel)
@@ -273,6 +288,73 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Panoya kopyalandı: $coordStr", Toast.LENGTH_SHORT).show()
         }
 
+        cadCanvas.onEntityInspected = { ent ->
+            val doc = cadCanvas.document
+            if (ent == null || doc == null) {
+                inspectedLayerName = null
+                cadInspectCard.visibility = View.GONE
+            } else {
+                val layer = doc.layers[ent.layer]
+                inspectedLayerName = ent.layer
+                val typeLabel = when (ent) {
+                    is DxfEntity.Line -> "Çizgi"
+                    is DxfEntity.Polyline -> if (ent.closed) "Kapalı Çoklu Çizgi (${ent.pointCount} köşe)" else "Çoklu Çizgi (${ent.pointCount} köşe)"
+                    is DxfEntity.Circle -> "Çember"
+                    is DxfEntity.Arc -> "Yay"
+                    is DxfEntity.Text -> "Yazı: ${ent.text}"
+                    is DxfEntity.Point -> if (ent.name.isNotEmpty()) "Nokta (${ent.name})" else "Nokta"
+                }
+                val cnt = layer?.entityCount ?: 0
+                tvCadInspectLayer.text = "Tabaka: ${ent.layer}"
+                tvCadInspectDetail.text = "$typeLabel • Bu tabakada $cnt nesne var"
+                cadInspectCard.visibility = View.VISIBLE
+            }
+        }
+
+        findViewById<Button>(R.id.btnCadHideLayer).setOnClickListener {
+            val doc = cadCanvas.document ?: return@setOnClickListener
+            val lName = inspectedLayerName ?: return@setOnClickListener
+            doc.layers[lName]?.visible = false
+            cadCanvas.clearInspection()
+            cadCanvas.notifyLayersChanged()
+            cadInspectCard.visibility = View.GONE
+            Toast.makeText(this, "$lName tabakası kapatıldı", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<Button>(R.id.btnCadIsolateLayer).setOnClickListener {
+            val doc = cadCanvas.document ?: return@setOnClickListener
+            val lName = inspectedLayerName ?: return@setOnClickListener
+            for ((k, v) in doc.layers) {
+                v.visible = (k == lName)
+            }
+            cadCanvas.notifyLayersChanged()
+            Toast.makeText(this, "Yalnız '$lName' açık (diğerleri kapatıldı)", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<Button>(R.id.btnCadInspectClose).setOnClickListener {
+            cadCanvas.clearInspection()
+            cadInspectCard.visibility = View.GONE
+        }
+
+        btnInspect.setOnClickListener {
+            if (ifc3dView.visibility == View.VISIBLE) {
+                Toast.makeText(this, "3D'de doğrudan elemana dokunarak seçebilirsiniz", Toast.LENGTH_SHORT).show()
+            } else {
+                val next = if (cadCanvas.toolMode == ToolMode.INSPECT) ToolMode.NONE else ToolMode.INSPECT
+                setActiveTool(next)
+            }
+        }
+
+        btnPointNames.setOnClickListener {
+            if (ifc3dView.visibility == View.VISIBLE) {
+                Toast.makeText(this, "Nokta adları 2D DWG/DXF/NCZ çizimler içindir", Toast.LENGTH_SHORT).show()
+            } else {
+                val next = !cadCanvas.showPointNames
+                cadCanvas.showPointNames = next
+                btnPointNames.text = if (next) "Nokta Adı ✓" else "Nokta Adı"
+            }
+        }
+
         findViewById<Button>(R.id.btnBatch).setOnClickListener {
             chooseDxfVersionThen {
                 openBatchFilesLauncher.launch(arrayOf("*/*"))
@@ -348,6 +430,10 @@ class MainActivity : AppCompatActivity() {
         btnMeasure.text = if (mode == ToolMode.DISTANCE) "Mesafe ✓" else getString(R.string.btn_measure)
         btnArea.text = if (mode == ToolMode.AREA) "Alan ✓" else getString(R.string.btn_area)
         btnCoord.text = if (mode == ToolMode.COORD) "Koordinat ✓" else "Koordinat"
+        btnInspect.text = if (mode == ToolMode.INSPECT) "Sorgula ✓" else "Sorgula"
+        if (mode != ToolMode.INSPECT) {
+            cadInspectCard.visibility = View.GONE
+        }
     }
 
     private fun showTextSearchDialog() {
@@ -544,7 +630,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v2.1.0)")
+                        .setTitle("IFC Açılamadı (v2.2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -553,6 +639,7 @@ class MainActivity : AppCompatActivity() {
                 setActiveTool(ToolMode.NONE)
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.visibility = View.GONE
+                cadInspectCard.visibility = View.GONE
                 ifc3dView.visibility = View.VISIBLE
                 runCatching { ifc3dView.onResume() }
                 ifcHudBar.visibility = View.VISIBLE
@@ -565,7 +652,7 @@ class MainActivity : AppCompatActivity() {
                 ifc3dView.measureMode = false
                 btnMeasure.text = getString(R.string.btn_measure)
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v2.1.0 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v2.2.0 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -588,7 +675,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v2.1.0)")
+                        .setTitle("NCZ Açılamadı (v2.2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -600,7 +687,7 @@ class MainActivity : AppCompatActivity() {
                 cadCanvas.document = doc
                 val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} nokta süzüldü" else ""
                 val truncNote = if (doc.truncated) " • 500K sınır" else ""
-                tvStatus.text = "v2.1.0 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote$truncNote"
+                tvStatus.text = "v2.2.0 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote$truncNote"
                 return@launch
             }
 
@@ -628,7 +715,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v2.1.0)")
+                        .setTitle("DWG Açılamadı (v2.2.0)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -688,10 +775,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v2.1.0 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v2.2.0 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v2.1.0)")
+                    .setTitle("0 Nesne Algılandı (v2.2.0)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -982,16 +1069,68 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Açık çizim yok", Toast.LENGTH_SHORT).show()
             return
         }
-        val layerList = doc.layers.values.toList()
-        val names = layerList.map { "${it.name} (${it.entityCount})" }.toTypedArray()
-        val checked = layerList.map { it.visible }.toBooleanArray()
+        val layerList = doc.layers.values.sortedByDescending { it.entityCount }
+        val filtered = ArrayList<DxfLayer>(layerList)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 16, 32, 8)
+        }
+        val searchBox = EditText(this).apply {
+            hint = "Tabaka ara... (örn: ADA, YOL, HH_ESKİ)"
+            setSingleLine(true)
+        }
+        val listView = ListView(this).apply {
+            choiceMode = ListView.CHOICE_MODE_MULTIPLE
+        }
+        val adapter = ArrayAdapter<String>(
+            this,
+            android.R.layout.simple_list_item_multiple_choice,
+            filtered.map { "${it.name} (${it.entityCount})" }.toMutableList()
+        )
+        listView.adapter = adapter
+
+        fun syncChecks() {
+            for (i in filtered.indices) {
+                listView.setItemChecked(i, filtered[i].visible)
+            }
+        }
+        syncChecks()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            if (position in filtered.indices) {
+                filtered[position].visible = listView.isItemChecked(position)
+                cadCanvas.notifyLayersChanged()
+            }
+        }
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                filtered.clear()
+                for (l in layerList) {
+                    if (q.isEmpty() || l.name.lowercase(Locale.ROOT).contains(q)) {
+                        filtered.add(l)
+                    }
+                }
+                adapter.clear()
+                adapter.addAll(filtered.map { "${it.name} (${it.entityCount})" })
+                adapter.notifyDataSetChanged()
+                syncChecks()
+            }
+        })
+
+        container.addView(searchBox)
+        container.addView(listView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.48f).toInt()
+        ))
 
         AlertDialog.Builder(this)
             .setTitle("Katmanlar (${layerList.size})")
-            .setMultiChoiceItems(names, checked) { _, which, isChecked ->
-                layerList[which].visible = isChecked
-                cadCanvas.notifyLayersChanged()
-            }
+            .setView(container)
             .setNeutralButton("Tümünü Aç") { _, _ ->
                 layerList.forEach { it.visible = true }
                 cadCanvas.notifyLayersChanged()
@@ -1000,7 +1139,7 @@ class MainActivity : AppCompatActivity() {
                 layerList.forEach { it.visible = false }
                 cadCanvas.notifyLayersChanged()
             }
-            .setPositiveButton("Kapat", null)
+            .setPositiveButton("Tamam", null)
             .show()
     }
 
@@ -1223,7 +1362,7 @@ class MainActivity : AppCompatActivity() {
                     cv.drawText(fileNameText, pad, y0 + footerH * 0.34f, titlePaint)
                     val line2 = listOf(hudText, elemText, statusText).firstOrNull { it.isNotBlank() } ?: "DwgCep"
                     cv.drawText(line2, pad, y0 + footerH * 0.64f, subPaint)
-                    cv.drawText("DwgCep v2.1.0  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
+                    cv.drawText("DwgCep v2.2.0  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
 
                     val cacheSub = File(cacheDir, "converted").apply { mkdirs() }
                     val safeBase = currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")

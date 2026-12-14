@@ -22,7 +22,8 @@ enum class ToolMode {
     NONE,
     DISTANCE,
     AREA,
-    COORD
+    COORD,
+    INSPECT
 }
 
 class CadCanvasView @JvmOverloads constructor(
@@ -32,8 +33,8 @@ class CadCanvasView @JvmOverloads constructor(
 
     private class ColorSegBatch(
         val color: Int,
-        val segs: FloatArray, // [x1, y1, x2, y2, ...] relative to (originX, originY)
-        val count: Int        // number of floats (multiple of 4)
+        val segs: FloatArray,
+        val count: Int
     )
 
     private class RenderCache(
@@ -74,13 +75,14 @@ class CadCanvasView @JvmOverloads constructor(
     @Volatile
     private var renderCache: RenderCache? = null
 
-    // Reusable zero-GC scratch buffer for batched canvas.drawLines() (4,096 segments per JNI call)
     private val lineScratch = FloatArray(16384)
+    private val labelGridOccupied = HashSet<Long>(512)
 
     var document: DxfDocument? = null
         set(value) {
             field = value
             renderCache = null
+            inspectedEntity = null
             clearTools()
             highlightPoint = null
             highlightLabel = null
@@ -101,10 +103,29 @@ class CadCanvasView @JvmOverloads constructor(
             invalidate()
         }
 
+    var showPointNames: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     fun notifyLayersChanged() {
         val doc = document ?: return
+        inspectedEntity?.let { ent ->
+            if (doc.layers[ent.layer]?.visible == false) {
+                inspectedEntity = null
+            }
+        }
         scheduleCacheRebuild(doc, darkBackground)
         invalidate()
+    }
+
+    fun clearInspection() {
+        if (inspectedEntity != null) {
+            inspectedEntity = null
+            invalidate()
+        }
     }
 
     private fun scheduleCacheRebuild(doc: DxfDocument, dark: Boolean) {
@@ -132,7 +153,6 @@ class CadCanvasView @JvmOverloads constructor(
         val ox = doc.bounds.centerX
         val oy = doc.bounds.centerY
 
-        // Pre-resolve layer visibility & color into fast lookup map once
         val layerVisible = HashMap<String, Boolean>(doc.layers.size * 2)
         val layerColor = HashMap<String, Int>(doc.layers.size * 2)
         for ((k, v) in doc.layers) {
@@ -226,7 +246,6 @@ class CadCanvasView @JvmOverloads constructor(
             }
         }
 
-        // Build ~24K-segment LOD batches for 60-120 FPS active pan/zoom
         val lodTarget = 24_000
         val lodBatches = if (totalSegs <= lodTarget) {
             fullBatches
@@ -282,6 +301,7 @@ class CadCanvasView @JvmOverloads constructor(
                 ToolMode.DISTANCE -> onHudChanged?.invoke("Mesafe açık — 2 noktaya dokunun (köşeye yakalar)", false)
                 ToolMode.AREA -> onHudChanged?.invoke("Alan açık — köşelere dokunun (en az 3 nokta)", false)
                 ToolMode.COORD -> onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
+                ToolMode.INSPECT -> onHudChanged?.invoke("Sorgula açık — tabakasını görmek için çizgiye dokunun", false)
                 ToolMode.NONE -> onHudChanged?.invoke(null, false)
             }
             invalidate()
@@ -289,6 +309,7 @@ class CadCanvasView @JvmOverloads constructor(
 
     var onHudChanged: ((String?, Boolean) -> Unit)? = null
     var onCoordinatePicked: ((Double, Double) -> Unit)? = null
+    var onEntityInspected: ((DxfEntity?) -> Unit)? = null
 
     private var scale = 1.0
     private var offsetX = 0.0
@@ -313,10 +334,19 @@ class CadCanvasView @JvmOverloads constructor(
 
     private var highlightPoint: DxfPoint? = null
     private var highlightLabel: String? = null
+    private var inspectedEntity: DxfEntity? = null
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2.0f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val inspectHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(0, 229, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = 7.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -366,11 +396,16 @@ class CadCanvasView @JvmOverloads constructor(
         distP1 = null
         distP2 = null
         areaPoints.clear()
+        inspectedEntity = null
         when (toolMode) {
             ToolMode.DISTANCE -> onHudChanged?.invoke("Mesafe açık — 2 noktaya dokunun (köşeye yakalar)", false)
             ToolMode.AREA -> onHudChanged?.invoke("Alan açık — köşelere dokunun (en az 3 nokta)", false)
             ToolMode.COORD -> onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
+            ToolMode.INSPECT -> onHudChanged?.invoke("Sorgula açık — tabakasını görmek için çizgiye dokunun", false)
             ToolMode.NONE -> onHudChanged?.invoke(null, false)
+        }
+        if (toolMode != ToolMode.INSPECT) {
+            onEntityInspected?.invoke(null)
         }
         invalidate()
     }
@@ -396,6 +431,10 @@ class CadCanvasView @JvmOverloads constructor(
                 highlightPoint = null
                 highlightLabel = null
                 onHudChanged?.invoke("Koordinat açık — noktaya dokunun (köşeye yakalar)", false)
+            }
+            ToolMode.INSPECT -> {
+                inspectedEntity = null
+                onEntityInspected?.invoke(null)
             }
             ToolMode.NONE -> Unit
         }
@@ -534,6 +573,139 @@ class CadCanvasView @JvmOverloads constructor(
         return bestPt ?: worldTap
     }
 
+    private fun pointToSegmentDistSq(
+        px: Double, py: Double,
+        ax: Double, ay: Double,
+        bx: Double, by: Double
+    ): Double {
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 1e-12) {
+            val ex = px - ax
+            val ey = py - ay
+            return ex * ex + ey * ey
+        }
+        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+        val projX = ax + t * dx
+        val projY = ay + t * dy
+        val ex = px - projX
+        val ey = py - projY
+        return ex * ex + ey * ey
+    }
+
+    private fun inspectEntityAt(screenX: Float, screenY: Float): DxfEntity? {
+        val doc = document ?: return null
+        val worldTap = screenToWorld(screenX, screenY)
+        val hitWorldRadius = (46.0 / scale.coerceAtLeast(1e-6))
+        val hitSq = hitWorldRadius * hitWorldRadius
+        val tx = worldTap.x
+        val ty = worldTap.y
+        val minWx = tx - hitWorldRadius
+        val maxWx = tx + hitWorldRadius
+        val minWy = ty - hitWorldRadius
+        val maxWy = ty + hitWorldRadius
+
+        var bestEntity: DxfEntity? = null
+        var bestDistSq = hitSq
+
+        val entities = doc.entities
+        for (i in entities.indices) {
+            val e = entities[i]
+            if (doc.layers[e.layer]?.visible == false) continue
+            when (e) {
+                is DxfEntity.Line -> {
+                    val loX = if (e.x1 < e.x2) e.x1 else e.x2
+                    val hiX = if (e.x1 > e.x2) e.x1 else e.x2
+                    if (hiX < minWx || loX > maxWx) continue
+                    val loY = if (e.y1 < e.y2) e.y1 else e.y2
+                    val hiY = if (e.y1 > e.y2) e.y1 else e.y2
+                    if (hiY < minWy || loY > maxWy) continue
+                    val dSq = pointToSegmentDistSq(tx, ty, e.x1, e.y1, e.x2, e.y2)
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        bestEntity = e
+                    }
+                }
+                is DxfEntity.Polyline -> {
+                    val coords = e.coords
+                    if (coords.size < 4) continue
+                    var k = 0
+                    while (k + 3 < coords.size) {
+                        val ax = coords[k]; val ay = coords[k + 1]
+                        val bx = coords[k + 2]; val by = coords[k + 3]
+                        val loX = if (ax < bx) ax else bx
+                        val hiX = if (ax > bx) ax else bx
+                        val loY = if (ay < by) ay else by
+                        val hiY = if (ay > by) ay else by
+                        if (hiX >= minWx && loX <= maxWx && hiY >= minWy && loY <= maxWy) {
+                            val dSq = pointToSegmentDistSq(tx, ty, ax, ay, bx, by)
+                            if (dSq < bestDistSq) {
+                                bestDistSq = dSq
+                                bestEntity = e
+                            }
+                        }
+                        k += 2
+                    }
+                    if (e.closed && coords.size >= 6) {
+                        val ax = coords[coords.size - 2]; val ay = coords[coords.size - 1]
+                        val bx = coords[0]; val by = coords[1]
+                        val dSq = pointToSegmentDistSq(tx, ty, ax, ay, bx, by)
+                        if (dSq < bestDistSq) {
+                            bestDistSq = dSq
+                            bestEntity = e
+                        }
+                    }
+                }
+                is DxfEntity.Circle -> {
+                    if (e.cx + e.radius < minWx || e.cx - e.radius > maxWx ||
+                        e.cy + e.radius < minWy || e.cy - e.radius > maxWy
+                    ) continue
+                    val dRing = abs(hypot(tx - e.cx, ty - e.cy) - e.radius)
+                    val dSq = dRing * dRing
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        bestEntity = e
+                    }
+                }
+                is DxfEntity.Arc -> {
+                    if (e.cx + e.radius < minWx || e.cx - e.radius > maxWx ||
+                        e.cy + e.radius < minWy || e.cy - e.radius > maxWy
+                    ) continue
+                    val dRing = abs(hypot(tx - e.cx, ty - e.cy) - e.radius)
+                    val dSq = dRing * dRing
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        bestEntity = e
+                    }
+                }
+                is DxfEntity.Text -> {
+                    if (e.x < minWx - e.height * 2 || e.x > maxWx + e.height * 2 ||
+                        e.y < minWy - e.height || e.y > maxWy + e.height
+                    ) continue
+                    val dx = tx - e.x
+                    val dy = ty - e.y
+                    val dSq = dx * dx + dy * dy
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        bestEntity = e
+                    }
+                }
+                is DxfEntity.Point -> {
+                    if (e.x < minWx || e.x > maxWx || e.y < minWy || e.y > maxWy) continue
+                    val dx = tx - e.x
+                    val dy = ty - e.y
+                    val dSq = dx * dx + dy * dy
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        bestEntity = e
+                    }
+                }
+            }
+        }
+        return bestEntity
+    }
+
     private fun updateAreaHud() {
         val n = areaPoints.size
         if (n == 0) {
@@ -574,9 +746,6 @@ class CadCanvasView @JvmOverloads constructor(
         val sinR = sin(rad)
 
         if (cache != null) {
-            // Fast 32-bit Float affine transform relative to (originX, originY)
-            // sx = (wx - ox) * m00 + (wy - oy) * m01 + tx
-            // sy = (wx - ox) * m10 + (wy - oy) * m11 + ty
             val m00 = (scale * cosR).toFloat()
             val m01 = (scale * sinR).toFloat()
             val m10 = (scale * sinR).toFloat()
@@ -601,7 +770,6 @@ class CadCanvasView @JvmOverloads constructor(
             val minYClip = -margin
             val maxYClip = hF + margin
 
-            // 1. Batched lines & polylines (zero allocations, 1 JNI call per 4,096 segments!)
             for (bIdx in batches.indices) {
                 if (segsDrawn >= segBudget) break
                 val batch = batches[bIdx]
@@ -644,7 +812,6 @@ class CadCanvasView @JvmOverloads constructor(
                 }
             }
 
-            // 2. Circles
             val circles = cache.circles
             val circleCols = cache.circleColors
             val cStep = if (isPanning && circles.size > 2000) (circles.size / 1500).coerceAtLeast(2) else 1
@@ -663,7 +830,6 @@ class CadCanvasView @JvmOverloads constructor(
                 ci += cStep
             }
 
-            // 3. Arcs
             val arcs = cache.arcs
             val arcCols = cache.arcColors
             val aStep = if (isPanning && arcs.size > 2000) (arcs.size / 1500).coerceAtLeast(2) else 1
@@ -686,7 +852,6 @@ class CadCanvasView @JvmOverloads constructor(
                 ai += aStep
             }
 
-            // 4. Text labels (skipped during active pan/zoom, capped at 350 visible labels for smooth Skia)
             if (!isPanning) {
                 val texts = cache.texts
                 val textCols = cache.textColors
@@ -718,7 +883,6 @@ class CadCanvasView @JvmOverloads constructor(
                 }
             }
 
-            // 5. Points (stride-capped during pan/zoom)
             val points = cache.points
             val pointCols = cache.pointColors
             val pStep = when {
@@ -726,8 +890,12 @@ class CadCanvasView @JvmOverloads constructor(
                 !isPanning && points.size > 12_000 -> (points.size / 12_000).coerceAtLeast(1)
                 else -> 1
             }
+            if (showPointNames && !isPanning) {
+                labelGridOccupied.clear()
+            }
             var pi = 0
             var ptsDrawn = 0
+            var ptLabelsDrawn = 0
             while (pi < points.size && ptsDrawn < 8_000) {
                 val pt = points[pi]
                 val rx = (pt.x - cache.originX).toFloat()
@@ -739,10 +907,16 @@ class CadCanvasView @JvmOverloads constructor(
                     if (pt.name.isNotEmpty()) {
                         canvas.drawLine(px - 4f, py, px + 4f, py, strokePaint)
                         canvas.drawLine(px, py - 4f, px, py + 4f, strokePaint)
-                        if (!isPanning && scale > 0.5 && ptsDrawn < 250) {
-                            textPaint.color = pointCols[pi]
-                            textPaint.textSize = 20f
-                            canvas.drawText(pt.name, px + 6f, py - 4f, textPaint)
+                        if (showPointNames && !isPanning && scale > 0.45 && ptLabelsDrawn < 180) {
+                            val gx = (px / 96f).toInt().toLong()
+                            val gy = (py / 28f).toInt().toLong()
+                            val cellKey = (gx shl 32) xor (gy and 0xFFFFFFFFL)
+                            if (labelGridOccupied.add(cellKey)) {
+                                textPaint.color = pointCols[pi]
+                                textPaint.textSize = 20f
+                                canvas.drawText(pt.name, px + 6f, py - 4f, textPaint)
+                                ptLabelsDrawn++
+                            }
                         }
                     } else {
                         canvas.drawPoint(px, py, strokePaint)
@@ -752,10 +926,57 @@ class CadCanvasView @JvmOverloads constructor(
                 pi += pStep
             }
         } else {
-            // Brief placeholder while async RenderCache builds for huge drawings
             textPaint.color = if (darkBackground) Color.rgb(180, 195, 210) else Color.rgb(60, 75, 90)
             textPaint.textSize = 34f
             canvas.drawText("Çizim hazırlanıyor...", wF * 0.5f - 140f, hF * 0.5f, textPaint)
+        }
+
+        // Draw inspected entity highlight
+        inspectedEntity?.let { ent ->
+            when (ent) {
+                is DxfEntity.Line -> {
+                    val (x1, y1) = worldToScreen(ent.x1, ent.y1)
+                    val (x2, y2) = worldToScreen(ent.x2, ent.y2)
+                    canvas.drawLine(x1, y1, x2, y2, inspectHighlightPaint)
+                }
+                is DxfEntity.Polyline -> {
+                    val coords = ent.coords
+                    if (coords.size >= 4) {
+                        var (px, py) = worldToScreen(coords[0], coords[1])
+                        val fx = px; val fy = py
+                        var k = 2
+                        while (k + 1 < coords.size) {
+                            val (cx, cy) = worldToScreen(coords[k], coords[k + 1])
+                            canvas.drawLine(px, py, cx, cy, inspectHighlightPaint)
+                            px = cx; py = cy
+                            k += 2
+                        }
+                        if (ent.closed) {
+                            canvas.drawLine(px, py, fx, fy, inspectHighlightPaint)
+                        }
+                    }
+                }
+                is DxfEntity.Circle -> {
+                    val (cx, cy) = worldToScreen(ent.cx, ent.cy)
+                    canvas.drawCircle(cx, cy, (ent.radius * scale).toFloat(), inspectHighlightPaint)
+                }
+                is DxfEntity.Arc -> {
+                    val (cx, cy) = worldToScreen(ent.cx, ent.cy)
+                    val r = (ent.radius * scale).toFloat()
+                    arcRect.set(cx - r, cy - r, cx + r, cy + r)
+                    var sweep = ent.endAngleDeg - ent.startAngleDeg
+                    if (sweep <= 0.0) sweep += 360.0
+                    canvas.drawArc(arcRect, (-(ent.startAngleDeg) + rotationDeg).toFloat(), (-sweep).toFloat(), false, inspectHighlightPaint)
+                }
+                is DxfEntity.Text -> {
+                    val (tx, ty) = worldToScreen(ent.x, ent.y)
+                    canvas.drawCircle(tx, ty, 20f, inspectHighlightPaint)
+                }
+                is DxfEntity.Point -> {
+                    val (px, py) = worldToScreen(ent.x, ent.y)
+                    canvas.drawCircle(px, py, 16f, inspectHighlightPaint)
+                }
+            }
         }
 
         // Draw search / coordinate highlight ring
@@ -879,9 +1100,9 @@ class CadCanvasView @JvmOverloads constructor(
                 val wasTap = activeTouchMode == 1 && hypot(event.x - downX, event.y - downY) < 18f
                 activeTouchMode = 0
                 if (wasTap && toolMode != ToolMode.NONE) {
-                    val pt = snapToNearestVertex(event.x, event.y)
                     when (toolMode) {
                         ToolMode.DISTANCE -> {
+                            val pt = snapToNearestVertex(event.x, event.y)
                             if (distP1 == null || distP2 != null) {
                                 distP1 = pt
                                 distP2 = null
@@ -899,10 +1120,12 @@ class CadCanvasView @JvmOverloads constructor(
                             }
                         }
                         ToolMode.AREA -> {
+                            val pt = snapToNearestVertex(event.x, event.y)
                             areaPoints.add(pt)
                             updateAreaHud()
                         }
                         ToolMode.COORD -> {
+                            val pt = snapToNearestVertex(event.x, event.y)
                             highlightPoint = pt
                             highlightLabel = String.format("X:%.2f Y:%.2f", pt.x, pt.y)
                             onHudChanged?.invoke(
@@ -910,6 +1133,11 @@ class CadCanvasView @JvmOverloads constructor(
                                 true
                             )
                             onCoordinatePicked?.invoke(pt.x, pt.y)
+                        }
+                        ToolMode.INSPECT -> {
+                            val hit = inspectEntityAt(event.x, event.y)
+                            inspectedEntity = hit
+                            onEntityInspected?.invoke(hit)
                         }
                         ToolMode.NONE -> Unit
                     }
