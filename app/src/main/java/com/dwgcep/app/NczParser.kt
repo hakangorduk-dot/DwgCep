@@ -2,6 +2,7 @@ package com.dwgcep.app
 
 import android.graphics.Color
 import java.io.BufferedWriter
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
@@ -10,6 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.Locale
+import java.util.zip.Inflater
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -34,10 +36,9 @@ object NczParser {
     private const val BLOCK_TYPE_NAMED_DATA = 28
     private const val EXTENDED_HEADER_SIZE = 28
 
-    private const val MAX_ENTITIES = 150_000
-    private const val MAX_UNNAMED_POINTS = 12_000
-
-    private val EMBEDDED_CONTAINERS = intArrayOf(0, 5, 14, 48, 108, 111, 132, 150, 180)
+    private const val MAX_ENTITIES = 500_000
+    private const val MAX_UNNAMED_POINTS = 30_000
+    private const val MAX_ZLIB_OUTPUT_BYTES = 16 * 1024 * 1024
 
     fun parse(file: File): NczParseResult {
         RandomAccessFile(file, "r").use { raf ->
@@ -49,7 +50,7 @@ object NczParser {
                 raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, fileSize)
                     .order(ByteOrder.LITTLE_ENDIAN)
             } catch (_: Throwable) {
-                if (fileSize > 90L * 1024L * 1024L) {
+                if (fileSize > 120L * 1024L * 1024L) {
                     throw OutOfMemoryError("NCZ dosyası bellek eşleme için çok büyük")
                 }
                 val bytes = ByteArray(fileSize.toInt())
@@ -183,27 +184,35 @@ object NczParser {
         }
     }
 
-    private class ParserState(private val buf: ByteBuffer, private val size: Int) {
+    private class ParserState(private var buf: ByteBuffer, private var size: Int) {
         private val layerNames = ArrayList<String>()
         private val layerColors = ArrayList<Int>()
-        private val entities = ArrayList<DxfEntity>(4096)
-        private val unnamedPointSet = HashSet<Long>(4096)
+        private val entities = ArrayList<DxfEntity>(8192)
+        private val unnamedPointSet = HashSet<Long>(8192)
         private var unnamedPointCount = 0
         private var skippedPoints = 0
         private var truncated = false
         private var versionName = ""
+        private var zlibBlocksDecoded = 0
 
         private var minX = Double.POSITIVE_INFINITY
         private var minY = Double.POSITIVE_INFINITY
         private var maxX = Double.NEGATIVE_INFINITY
         private var maxY = Double.NEGATIVE_INFINITY
         private var hasBounds = false
+        private val sampleX = DoubleArray(4096)
+        private val sampleY = DoubleArray(4096)
+        private var sampleCount = 0
+        private var pointSeenCount = 0
 
         fun parse(): NczParseResult {
-            // Pass 1: discover layer table, colors, and version first (may appear anywhere in file)
+            // Pass 1: discover layer table, colors, and version (linear + fallback signature recovery)
             scanMetadataPass()
-            // Pass 2: extract geometry with resolved layer names & true colors
-            scanGeometryPass()
+            if (layerColors.isEmpty()) {
+                scanLexSt2Fallback()
+            }
+            // Pass 2: extract geometry from top-level blocks, ALL container blocks, and any zlib sub-streams
+            scanGeometryPass(allowZlib = true)
 
             val layersMap = LinkedHashMap<String, DxfLayer>()
             for (i in layerNames.indices) {
@@ -215,20 +224,15 @@ object NczParser {
                 val l = layersMap.getOrPut(e.layer) { DxfLayer(e.layer, 7, true, 0) }
                 l.entityCount++
             }
-            // Remove empty layers only if we have non-empty layers
             val nonEmptyLayers = LinkedHashMap<String, DxfLayer>()
             for ((k, v) in layersMap) {
                 if (v.entityCount > 0) nonEmptyLayers[k] = v
             }
             val finalLayers = if (nonEmptyLayers.isNotEmpty()) nonEmptyLayers else layersMap
 
-            val bounds = if (hasBounds) {
-                DxfBounds(minX, minY, maxX, maxY)
-            } else {
-                DxfBounds(0.0, 0.0, 100.0, 100.0)
-            }
+            val bounds = computeRobustBounds()
 
-            val summary = "NCZ ${versionName.ifBlank { "?" }} | ent=${entities.size} | skipPts=$skippedPoints | layers=${finalLayers.size}"
+            val summary = "NCZ ${versionName.ifBlank { "?" }} | ent=${entities.size} | skipPts=$skippedPoints | layers=${finalLayers.size} | zlib=$zlibBlocksDecoded"
             val doc = DxfDocument(entities, finalLayers, bounds, truncated, summary)
             return NczParseResult(doc, versionName.ifBlank { "NCZ" }, skippedPoints)
         }
@@ -260,9 +264,36 @@ object NczParser {
             }
         }
 
-        private fun scanGeometryPass() {
+        private fun scanLexSt2Fallback() {
+            // Signature scan for "LEX.ST2" in case a desynced top-level block jumped over it
+            val limit = size - 25
+            var i = 0
+            while (i < limit) {
+                if (u8(i) == 'L'.code && u8(i + 1) == 'E'.code && u8(i + 2) == 'X'.code &&
+                    u8(i + 3) == '.'.code && u8(i + 4) == 'S'.code && u8(i + 5) == 'T'.code &&
+                    u8(i + 6) == '2'.code && i >= 6 && u8(i - 6) == BLOCK_TYPE_NAMED_DATA && u8(i - 1) == 7
+                ) {
+                    val blockOff = i - 6
+                    val rawLen = readU32(blockOff + 1)
+                    if (rawLen in 20L..size.toLong()) {
+                        val bSize = (rawLen + 4L).toInt()
+                        if (blockOff + bSize + 1 <= size) {
+                            parseNamedData(blockOff, bSize)
+                            if (layerColors.isNotEmpty()) return
+                        }
+                    }
+                }
+                i++
+            }
+        }
+
+        private fun scanGeometryPass(allowZlib: Boolean) {
             var cursor = 0
             while (cursor + 5 < size) {
+                if (entities.size >= MAX_ENTITIES) {
+                    truncated = true
+                    return
+                }
                 val rawLen = readU32(cursor + 1)
                 if (rawLen < 0L || rawLen > size.toLong()) {
                     cursor++
@@ -277,50 +308,138 @@ object NczParser {
                 val bType = u8(cursor)
                 if ((bType == BLOCK_TYPE_GEOMETRY || bType == BLOCK_TYPE_GEOMETRY_EXTENDED) && blockSize >= 7) {
                     val ext = if (bType == BLOCK_TYPE_GEOMETRY_EXTENDED) EXTENDED_HEADER_SIZE else 0
-                    parseGeometry(cursor, blockSize, ext)
-                } else if (isEmbeddedContainer(bType)) {
+                    val parsed = parseGeometry(cursor, blockSize, ext)
+                    if (parsed) {
+                        cursor += total
+                    } else {
+                        // Even if a single geometry record failed, advance past valid top-level block
+                        cursor += total
+                    }
+                } else if (bType != BLOCK_TYPE_LAYER_TABLE && bType != BLOCK_TYPE_VERSION && blockSize >= 32) {
+                    // Universal container scan: recovers geometry from ANY NetCAD 8.5 container block
+                    // AND recovers geometry if a desynced header accidentally spanned multiple blocks
                     parseEmbeddedGeometry(cursor, blockSize)
+                    if (allowZlib && blockSize >= 48) {
+                        tryScanZlibPayload(cursor + 5, min(size, cursor + blockSize))
+                    }
+                    cursor += total
+                } else {
+                    cursor += total
                 }
-                cursor += total
             }
         }
 
-        private fun isEmbeddedContainer(bType: Int): Boolean {
-            for (c in EMBEDDED_CONTAINERS) {
-                if (c == bType) return true
+        private fun tryScanZlibPayload(start: Int, end: Int) {
+            if (entities.size >= MAX_ENTITIES) return
+            val probeLimit = min(end - 6, start + 128)
+            var pos = start
+            while (pos < probeLimit) {
+                val cmf = u8(pos)
+                val flg = u8(pos + 1)
+                if (cmf == 0x78 && (flg == 0x9C || flg == 0xDA || flg == 0x01 || flg == 0x5E) &&
+                    ((cmf shl 8) + flg) % 31 == 0
+                ) {
+                    val compLen = end - pos
+                    if (compLen in 16..MAX_ZLIB_OUTPUT_BYTES) {
+                        val inflated = inflateSlice(pos, compLen)
+                        if (inflated != null && inflated.size >= 32) {
+                            zlibBlocksDecoded++
+                            val savedBuf = buf
+                            val savedSize = size
+                            try {
+                                buf = ByteBuffer.wrap(inflated).order(ByteOrder.LITTLE_ENDIAN)
+                                size = inflated.size
+                                scanMetadataPass()
+                                scanGeometryPass(allowZlib = false)
+                            } finally {
+                                buf = savedBuf
+                                size = savedSize
+                            }
+                            return
+                        }
+                    }
+                }
+                pos++
             }
-            return false
+        }
+
+        private fun inflateSlice(offset: Int, length: Int): ByteArray? {
+            val comp = ByteArray(length)
+            for (i in 0 until length) {
+                comp[i] = buf.get(offset + i)
+            }
+            val inflater = Inflater()
+            try {
+                inflater.setInput(comp)
+                val out = ByteArrayOutputStream(min(length * 3, 262_144))
+                val tmp = ByteArray(8192)
+                var totalOut = 0
+                while (!inflater.finished() && !inflater.needsInput()) {
+                    val n = inflater.inflate(tmp)
+                    if (n <= 0) break
+                    totalOut += n
+                    if (totalOut > MAX_ZLIB_OUTPUT_BYTES) return null
+                    out.write(tmp, 0, n)
+                }
+                return if (totalOut >= 32) out.toByteArray() else null
+            } catch (_: Throwable) {
+                return null
+            } finally {
+                inflater.end()
+            }
         }
 
         private fun parseNamedData(offset: Int, blockSize: Int) {
             val blockEnd = min(size, offset + blockSize + 1)
             if (offset + 6 > blockEnd) return
             val blockName = readLegacyString(offset + 6, u8(offset + 5))
-            if (blockName == "LEX.ST2" && offset + 21 <= blockEnd && layerColors.isEmpty()) {
-                val count = u8(offset + 20)
-                for (i in 0 until count) {
-                    val itemOff = offset + 79 + i * 256
-                    if (itemOff + 3 > blockEnd) break
-                    val r = u8(itemOff)
-                    val g = u8(itemOff + 1)
-                    val b = u8(itemOff + 2)
-                    val argb = if (r == 0 && g == 0 && b <= 1) Color.rgb(0, 0, 0) else Color.rgb(r, g, b)
-                    layerColors.add(argb)
+            if (blockName == "LEX.ST2" && offset + 22 <= blockEnd) {
+                val maxBySize = max(0, (blockEnd - (offset + 79)) / 256)
+                val u16Count = u8(offset + 20) + (u8(offset + 21) shl 8)
+                val u8Count = u8(offset + 20)
+                val count = when {
+                    u16Count in 1..2048 -> min(u16Count, maxBySize)
+                    u8Count in 1..255 -> min(u8Count, maxBySize)
+                    else -> min(maxBySize, 2048)
+                }
+                if (count > layerColors.size) {
+                    layerColors.clear()
+                    for (i in 0 until count) {
+                        val itemOff = offset + 79 + i * 256
+                        if (itemOff + 3 > blockEnd) break
+                        val r = u8(itemOff)
+                        val g = u8(itemOff + 1)
+                        val b = u8(itemOff + 2)
+                        val argb = if (r == 0 && g == 0 && b <= 1) Color.rgb(0, 0, 0) else Color.rgb(r, g, b)
+                        layerColors.add(argb)
+                    }
                 }
             }
         }
 
         private fun parseLayerTable(offset: Int, blockSize: Int) {
             val blockEnd = min(size, offset + blockSize + 1)
-            if (offset + 18 > blockEnd || layerNames.isNotEmpty()) return
+            if (offset + 18 > blockEnd) return
             val count = u8(offset + 16) + (u8(offset + 17) shl 8)
+            if (count <= 0 || count > 4096) return
+            val parsed = ArrayList<String>(count)
+            var nonEmptyCount = 0
             for (i in 0 until count) {
                 val itemOff = offset + 18 + i * 29
                 if (itemOff + 29 > blockEnd) break
-                val nm = readLegacyString(itemOff + 5, u8(itemOff + 4)).trim()
+                val nameLen = min(u8(itemOff + 4), 24)
+                val nm = readLegacyString(itemOff + 5, nameLen).trim()
                 if (nm.isNotEmpty()) {
-                    layerNames.add(nm)
+                    parsed.add(nm)
+                    nonEmptyCount++
+                } else {
+                    // Preserve exact slot index so higher layer codes never shift!
+                    parsed.add("Katman_$i")
                 }
+            }
+            if (nonEmptyCount > 0 && parsed.size > layerNames.size) {
+                layerNames.clear()
+                layerNames.addAll(parsed)
             }
         }
 
@@ -328,37 +447,52 @@ object NczParser {
             var cursor = offset + 5
             val end = min(size, offset + blockSize)
             while (cursor + 6 < end) {
+                if (entities.size >= MAX_ENTITIES) {
+                    truncated = true
+                    return
+                }
                 val bType = u8(cursor)
-                val isGeom = (bType == BLOCK_TYPE_GEOMETRY || bType == BLOCK_TYPE_GEOMETRY_EXTENDED)
-                if (!isGeom || u8(cursor + 5) != u8(cursor + 6)) {
+                if (bType != BLOCK_TYPE_GEOMETRY && bType != BLOCK_TYPE_GEOMETRY_EXTENDED) {
+                    cursor++
+                    continue
+                }
+                val gType = u8(cursor + 6)
+                if (u8(cursor + 5) != gType || !isKnownGeomType(gType)) {
                     cursor++
                     continue
                 }
                 val rawLen = readU32(cursor + 1)
-                if (rawLen < 3L || rawLen > end.toLong()) {
+                if (rawLen < 3L || rawLen > (end - cursor).toLong()) {
                     cursor++
                     continue
                 }
                 val innerSize = (rawLen + 4L).toInt()
                 val totalInner = innerSize + 1
-                if (innerSize < 7 || cursor + totalInner > end) {
+                if (innerSize < 7 || cursor + totalInner > end || totalInner <= 0) {
                     cursor++
                     continue
                 }
                 val ext = if (bType == BLOCK_TYPE_GEOMETRY_EXTENDED) EXTENDED_HEADER_SIZE else 0
-                parseGeometry(cursor, innerSize, ext)
-                cursor += totalInner
+                if (innerSize + 1 < minBytesFor(gType, ext)) {
+                    cursor++
+                    continue
+                }
+                if (parseGeometry(cursor, innerSize, ext)) {
+                    cursor += totalInner
+                } else {
+                    cursor++
+                }
             }
         }
 
-        private fun parseGeometry(offset: Int, blockSize: Int, ext: Int) {
-            if (entities.size >= MAX_ENTITIES) {
-                truncated = true
-                return
-            }
-            if (blockSize < 7 || offset + 6 >= size) return
-            val gType = u8(offset + 6)
-            val minBytes = when (gType) {
+        private fun isKnownGeomType(gType: Int): Boolean {
+            return gType == 1 || gType == 2 || gType == 3 || gType == 4 || gType == 5 ||
+                gType == 6 || gType == 7 || gType == 9 || gType == 10 || gType == 11 ||
+                gType == 12 || gType == 13 || gType == 15
+        }
+
+        private fun minBytesFor(gType: Int, ext: Int): Int {
+            return when (gType) {
                 1 -> 87 + ext
                 2 -> 39
                 3 -> 74
@@ -372,13 +506,25 @@ object NczParser {
                 12 -> 122
                 13 -> 122 + ext
                 15 -> 90
-                else -> return
+                else -> Int.MAX_VALUE
             }
-            if (blockSize + 1 < minBytes) return
+        }
 
+        private fun parseGeometry(offset: Int, blockSize: Int, ext: Int): Boolean {
+            if (entities.size >= MAX_ENTITIES) {
+                truncated = true
+                return false
+            }
+            if (blockSize < 7 || offset + 6 >= size) return false
+            val gType = u8(offset + 6)
+            val minBytes = minBytesFor(gType, ext)
+            if (blockSize + 1 < minBytes) return false
+
+            val beforeCount = entities.size
+            val beforeSkipped = skippedPoints
             when (gType) {
                 1 -> parsePoint(offset, ext)
-                2 -> parseLine(offset, blockSize)
+                2 -> parseLine(offset, blockSize, ext)
                 3 -> parseCircle(offset)
                 4 -> parseArc(offset, ext)
                 5 -> parseText(offset, blockSize, ext)
@@ -390,7 +536,9 @@ object NczParser {
                 12 -> parseTriangle(offset)
                 13 -> parseBlockRef(offset, blockSize, ext)
                 15 -> parseSmartObject(offset, blockSize)
+                else -> return false
             }
+            return entities.size > beforeCount || skippedPoints > beforeSkipped
         }
 
         private fun parsePoint(offset: Int, ext: Int) {
@@ -421,12 +569,20 @@ object NczParser {
             entities.add(DxfEntity.Point(layer, color, x, y, name))
         }
 
-        private fun parseLine(offset: Int, blockSize: Int) {
+        private fun parseLine(offset: Int, blockSize: Int, ext: Int) {
             val rawX1 = readF64(offset + 8)
             val rawY1 = readF64(offset + 16)
-            val rawX2 = readF64(offset + blockSize - 19)
-            val rawY2 = readF64(offset + blockSize - 11)
-            if (!validXY(rawX1, rawY1) || !validXY(rawX2, rawY2)) return
+            if (!validXY(rawX1, rawY1)) return
+            var rawX2 = readF64(offset + blockSize - 19)
+            var rawY2 = readF64(offset + blockSize - 11)
+            if (!validXY(rawX2, rawY2) || hypot(rawX2 - rawX1, rawY2 - rawY1) > 1e7) {
+                val altOff = offset + ext + 86
+                if (altOff + 16 <= min(size, offset + blockSize + 1)) {
+                    rawX2 = readF64(altOff)
+                    rawY2 = readF64(altOff + 8)
+                }
+            }
+            if (!validXY(rawX2, rawY2) || hypot(rawX2 - rawX1, rawY2 - rawY1) > 1e7) return
             val x1 = rawY1; val y1 = rawX1
             val x2 = rawY2; val y2 = rawX2
             val layer = resolveLayerName(u8(offset + 7))
@@ -478,7 +634,9 @@ object NczParser {
             val blockEnd = min(size, offset + blockSize + 1)
             val text = readTextPayload(offset, ext, blockEnd)
             if (text.isEmpty()) return
-            val h = readPositiveFloat(offset + ext + 86) ?: readPositiveFloat(offset + 86) ?: return
+            val h = readPositiveFloat(offset + ext + 86)
+                ?: readPositiveFloat(offset + 86)
+                ?: 2.0
             val rotRad = readF32(offset + ext + 90).toDouble()
             val rotDeg = if (rotRad.isFinite()) ((rotRad * 180.0 / PI) % 360.0 + 360.0) % 360.0 else 0.0
             val x = rawY; val y = rawX
@@ -505,12 +663,17 @@ object NczParser {
             val blockEnd = min(size, offset + blockSize + 1)
             val coords = DoubleArray(pointCount * 2)
             var count = 0
+            var projected = false
             for (i in 0 until pointCount) {
                 val cOff = offset + ext + 113 + i * 24
                 if (cOff + 24 > blockEnd) break
                 val rawX = readF64(cOff)
                 val rawY = readF64(cOff + 8)
                 if (!validXY(rawX, rawY)) continue
+                if (count == 0 && (abs(rawX) > 1000.0 || abs(rawY) > 1000.0)) {
+                    projected = true
+                }
+                if (projected && abs(rawX) < 1e-6 && abs(rawY) < 1e-6) continue
                 val x = rawY; val y = rawX
                 coords[count * 2] = x
                 coords[count * 2 + 1] = y
@@ -661,7 +824,13 @@ object NczParser {
         }
 
         private fun readTextPayload(offset: Int, ext: Int, blockEnd: Int): String {
-            return readLenPrefixedText(offset + ext + 97, offset + ext + 98, blockEnd)
+            val primary = readLenPrefixedText(offset + ext + 97, offset + ext + 98, blockEnd)
+            if (primary.isNotEmpty()) return primary
+            if (ext > 0) {
+                val fallback1 = readLenPrefixedText(offset + 97, offset + 98, blockEnd)
+                if (fallback1.isNotEmpty()) return fallback1
+            }
+            return readLenPrefixedText(offset + ext + 98, offset + ext + 99, blockEnd)
         }
 
         private fun readLenPrefixedText(lenOff: Int, txtOff: Int, limit: Int): String {
@@ -708,6 +877,45 @@ object NczParser {
             if (y < minY) minY = y
             if (y > maxY) maxY = y
             hasBounds = true
+            pointSeenCount++
+            if (sampleCount < sampleX.size) {
+                sampleX[sampleCount] = x
+                sampleY[sampleCount] = y
+                sampleCount++
+            } else if ((pointSeenCount and 31) == 0) {
+                val slot = (pointSeenCount ushr 5) and 4095
+                sampleX[slot] = x
+                sampleY[slot] = y
+            }
+        }
+
+        private fun computeRobustBounds(): DxfBounds {
+            if (!hasBounds) return DxfBounds(0.0, 0.0, 100.0, 100.0)
+            if (sampleCount < 40) return DxfBounds(minX, minY, maxX, maxY)
+            val xs = sampleX.copyOf(sampleCount)
+            val ys = sampleY.copyOf(sampleCount)
+            xs.sort()
+            ys.sort()
+            val loIdx = (sampleCount * 5) / 1000
+            val hiIdx = ((sampleCount * 995) / 1000).coerceIn(loIdx, sampleCount - 1)
+            val qLoX = xs[loIdx]
+            val qHiX = xs[hiIdx]
+            val qLoY = ys[loIdx]
+            val qHiY = ys[hiIdx]
+            val rx = qHiX - qLoX
+            val ry = qHiY - qLoY
+            val rawX = maxX - minX
+            val rawY = maxY - minY
+            val useRobustX = rx > 1.0 && rawX > rx * 4.0
+            val useRobustY = ry > 1.0 && rawY > ry * 4.0
+            val padX = rx * 0.05
+            val padY = ry * 0.05
+            return DxfBounds(
+                if (useRobustX) qLoX - padX else minX,
+                if (useRobustY) qLoY - padY else minY,
+                if (useRobustX) qHiX + padX else maxX,
+                if (useRobustY) qHiY + padY else maxY
+            )
         }
 
         private fun u8(offset: Int): Int = if (offset in 0 until size) (buf.get(offset).toInt() and 0xFF) else 0

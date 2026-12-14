@@ -542,7 +542,7 @@ class MainActivity : AppCompatActivity() {
                 val ifcDoc = ifcOutcome.first
                 if (ifcDoc == null || ifcDoc.groups.isEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("IFC Açılamadı (v2.0.1)")
+                        .setTitle("IFC Açılamadı (v2.0.2)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${ifcOutcome.second ?: "3D geometri bulunamadı"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -563,7 +563,7 @@ class MainActivity : AppCompatActivity() {
                 ifc3dView.measureMode = false
                 btnMeasure.text = getString(R.string.btn_measure)
                 ifc3dView.document = ifcDoc
-                tvStatus.text = "v2.0.1 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
+                tvStatus.text = "v2.0.2 • 3D IFC (${ifcDoc.schema}) • ${ifcDoc.elementCount} eleman • ${ifcDoc.storeys.size} kat • ${ifcDoc.triangleCount} üçgen"
                 return@launch
             }
 
@@ -586,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                 val res = nczOutcome.first
                 if (res == null) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("NCZ Açılamadı (v2.0.1)")
+                        .setTitle("NCZ Açılamadı (v2.0.2)")
                         .setMessage("Dosya: $displayName\nAyrıntı: ${nczOutcome.second ?: "Bilinmeyen hata"}")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -596,8 +596,9 @@ class MainActivity : AppCompatActivity() {
                 setActiveTool(ToolMode.NONE)
                 tvEmptyHint.visibility = View.GONE
                 cadCanvas.document = doc
-                val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} tarama noktası süzüldü" else ""
-                tvStatus.text = "v2.0.1 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote"
+                val skipNote = if (res.skippedPoints > 0) " • ${res.skippedPoints} nokta süzüldü" else ""
+                val truncNote = if (doc.truncated) " • 500K sınır" else ""
+                tvStatus.text = "v2.0.2 • NCZ (${res.versionName}) • ${doc.entities.size} nesne • ${doc.layers.size} katman$skipNote$truncNote"
                 return@launch
             }
 
@@ -625,7 +626,7 @@ class MainActivity : AppCompatActivity() {
                     hideLoading()
                     val detail = res.errorMessage ?: "Desteklenmeyen sürüm"
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("DWG Açılamadı (v2.0.1)")
+                        .setTitle("DWG Açılamadı (v2.0.2)")
                         .setMessage("Dosya: $displayName\nAyrıntı: $detail")
                         .setPositiveButton("Tamam", null)
                         .show()
@@ -685,10 +686,10 @@ class MainActivity : AppCompatActivity() {
             tvEmptyHint.visibility = View.GONE
             cadCanvas.document = doc
             val truncNote = if (doc.truncated) " (kısmi önizleme)" else ""
-            tvStatus.text = "v2.0.1 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
+            tvStatus.text = "v2.0.2 • $statusPrefix • ${doc.entities.size} nesne • ${doc.layers.size} katman$truncNote"
             if (doc.entities.isEmpty()) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("0 Nesne Algılandı (v2.0.1)")
+                    .setTitle("0 Nesne Algılandı (v2.0.2)")
                     .setMessage("Dosya: $displayName\nDurum: $statusPrefix\nTanı: ${doc.debugSummary}")
                     .setPositiveButton("Tamam", null)
                     .show()
@@ -1220,7 +1221,7 @@ class MainActivity : AppCompatActivity() {
                     cv.drawText(fileNameText, pad, y0 + footerH * 0.34f, titlePaint)
                     val line2 = listOf(hudText, elemText, statusText).firstOrNull { it.isNotBlank() } ?: "DwgCep"
                     cv.drawText(line2, pad, y0 + footerH * 0.64f, subPaint)
-                    cv.drawText("DwgCep v2.0.1  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
+                    cv.drawText("DwgCep v2.0.2  •  $dateStr", pad, y0 + footerH * 0.89f, subPaint)
 
                     val cacheSub = File(cacheDir, "converted").apply { mkdirs() }
                     val safeBase = currentBaseName.replace(Regex("[^A-Za-z0-9._-]"), "_")
