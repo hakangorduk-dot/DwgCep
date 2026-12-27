@@ -24,11 +24,16 @@ android {
     signingConfigs {
         create("release") {
             val ksPath = System.getenv("KEYSTORE_PATH")
-            if (!ksPath.isNullOrBlank() && File(ksPath).exists()) {
+            val ksPass = System.getenv("KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("KEY_ALIAS")
+            val kPass = System.getenv("KEY_PASSWORD")
+            if (!ksPath.isNullOrBlank() && File(ksPath).exists() &&
+                !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank()
+            ) {
                 storeFile = File(ksPath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "dwgcep123"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "dwgcep"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "dwgcep123"
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
             }
             enableV1Signing = true
             enableV2Signing = true
@@ -44,7 +49,12 @@ android {
                 "proguard-rules.pro"
             )
             val ksPath = System.getenv("KEYSTORE_PATH")
-            signingConfig = if (!ksPath.isNullOrBlank() && File(ksPath).exists()) {
+            val ksPass = System.getenv("KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("KEY_ALIAS")
+            val kPass = System.getenv("KEY_PASSWORD")
+            val hasReleaseKey = !ksPath.isNullOrBlank() && File(ksPath).exists() &&
+                !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank()
+            signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
